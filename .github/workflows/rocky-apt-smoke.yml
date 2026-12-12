@@ -1,0 +1,167 @@
+name: Rocky APT Smoke
+
+on:
+  push:
+    branches:
+      - rocky-ui
+    paths:
+      - .github/workflows/rocky-apt-smoke.yml
+      - tools/build-rocky-apt-feed.sh
+
+permissions:
+  contents: read
+
+jobs:
+  apt-smoke:
+    name: Build and verify Rocky APT feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install APT and GnuPG tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg
+
+      - name: Download release package and verify SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DOWNLOAD_DIR="${RUNNER_TEMP}/rocky-apt-downloads"
+          DEB_NAME="hermes-gadget_0.1.5+rocky2_arm64.deb"
+          DEB_PATH="${DOWNLOAD_DIR}/${DEB_NAME}"
+          SUMS_PATH="${DOWNLOAD_DIR}/SHA256SUMS"
+          FILTERED_SUMS="${DOWNLOAD_DIR}/expected.sha256"
+
+          mkdir -p "${DOWNLOAD_DIR}"
+          gh release download rocky-v0.1.5+rocky2 \
+            --repo AbeerVaishnav13/hermes-gadget-cardputerzero \
+            --pattern "${DEB_NAME}" \
+            --pattern SHA256SUMS \
+            --dir "${DOWNLOAD_DIR}"
+
+          test -f "${DEB_PATH}"
+          test -f "${SUMS_PATH}"
+
+          grep -E "^[0-9a-fA-F]{64}[[:space:]]+(\./)?hermes-gadget_0\.1\.5\+rocky2_arm64\.deb$" "${SUMS_PATH}" > "${FILTERED_SUMS}"
+          if [[ "$(wc -l < "${FILTERED_SUMS}")" -ne 1 ]]; then
+            echo "Expected exactly one SHA256SUMS entry for ${DEB_NAME}" >&2
+            exit 1
+          fi
+
+          (
+            cd "${DOWNLOAD_DIR}"
+            sha256sum -c --strict "${FILTERED_SUMS}"
+          )
+
+      - name: Generate disposable CI GPG key, build APT feed, and verify
+        run: |
+          set -euo pipefail
+          DOWNLOAD_DIR="${RUNNER_TEMP}/rocky-apt-downloads"
+          DEB_NAME="hermes-gadget_0.1.5+rocky2_arm64.deb"
+          DEB_PATH="${DOWNLOAD_DIR}/${DEB_NAME}"
+
+          GNUPGHOME="${RUNNER_TEMP}/rocky-apt-gnupg"
+          export GNUPGHOME
+          mkdir -p "${GNUPGHOME}"
+          chmod 700 "${GNUPGHOME}"
+
+          ARTIFACT_DIR="${RUNNER_TEMP}/rocky-apt-smoke-artifact"
+          FEED_DIR="${ARTIFACT_DIR}/feed"
+          PUBKEY_ASC="${ARTIFACT_DIR}/rocky-apt-smoke.asc"
+          VERIFY_KEYRING="${RUNNER_TEMP}/rocky-apt-smoke-verify.gpg"
+          mkdir -p "${ARTIFACT_DIR}"
+
+          GPG_BATCH="${RUNNER_TEMP}/rocky-apt-gpg-batch.conf"
+          cat > "${GPG_BATCH}" <<'EOF'
+          Key-Type: RSA
+          Key-Length: 3072
+          Key-Usage: cert,sign
+          Name-Real: Rocky APT Smoke CI
+          Name-Email: rocky-apt-smoke@example.invalid
+          Expire-Date: 1d
+          %no-protection
+          %commit
+          EOF
+
+          gpg --batch --pinentry-mode loopback --passphrase '' --gen-key "${GPG_BATCH}"
+
+          GPG_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [[ -z "${GPG_FPR}" ]]; then
+            echo "Failed to extract disposable GPG key fingerprint" >&2
+            exit 1
+          fi
+
+          gpg --batch --armor --export "${GPG_FPR}" > "${PUBKEY_ASC}"
+          gpg --batch --export "${GPG_FPR}" > "${VERIFY_KEYRING}"
+          test -s "${PUBKEY_ASC}"
+          test -s "${VERIFY_KEYRING}"
+
+          ROCKY_APT_SIGNER="${GPG_FPR}" bash tools/build-rocky-apt-feed.sh "${FEED_DIR}" "${DEB_PATH}"
+
+          # Verify detached and/or clearsigned release metadata with gpgv
+          VERIFIED_SIG=0
+          while IFS= read -r -d '' INRELEASE; do
+            gpgv --keyring "${VERIFY_KEYRING}" "${INRELEASE}"
+            VERIFIED_SIG=1
+          done < <(find "${FEED_DIR}" -type f -name "InRelease" -print0)
+
+          while IFS= read -r -d '' RELEASE_GPG; do
+            RELEASE_FILE="${RELEASE_GPG%.gpg}"
+            test -f "${RELEASE_FILE}"
+            gpgv --keyring "${VERIFY_KEYRING}" "${RELEASE_GPG}" "${RELEASE_FILE}"
+            VERIFIED_SIG=1
+          done < <(find "${FEED_DIR}" -type f -name "Release.gpg" -print0)
+
+          if [[ "${VERIFIED_SIG}" -ne 1 ]]; then
+            echo "No signed InRelease or Release.gpg found in ${FEED_DIR}" >&2
+            exit 1
+          fi
+
+          # Verify published .deb matches downloaded .deb byte-for-byte
+          mapfile -d '' -t PUBLISHED_DEBS < <(find "${FEED_DIR}" -type f -name "${DEB_NAME}" -print0)
+          if [[ "${#PUBLISHED_DEBS[@]}" -ne 1 ]]; then
+            echo "Expected exactly one published ${DEB_NAME} in ${FEED_DIR}, found ${#PUBLISHED_DEBS[@]}" >&2
+            exit 1
+          fi
+          cmp "${DEB_PATH}" "${PUBLISHED_DEBS[0]}"
+
+          # Verify Package, Version, and Architecture entries in Packages index
+          INDEX_CONTENT="${RUNNER_TEMP}/rocky-apt-packages.index"
+          : > "${INDEX_CONTENT}"
+          mapfile -d '' -t PACKAGES_FILES < <(find "${FEED_DIR}" -type f \( -name "Packages" -o -name "Packages.gz" \) -print0)
+          if [[ "${#PACKAGES_FILES[@]}" -eq 0 ]]; then
+            echo "No Packages or Packages.gz index found in ${FEED_DIR}" >&2
+            exit 1
+          fi
+          for PKG_INDEX in "${PACKAGES_FILES[@]}"; do
+            if [[ "${PKG_INDEX}" == *.gz ]]; then
+              gzip -dc "${PKG_INDEX}" >> "${INDEX_CONTENT}"
+            else
+              cat "${PKG_INDEX}" >> "${INDEX_CONTENT}"
+            fi
+          done
+
+          grep -Eq '^Package:[[:space:]]+hermes-gadget$' "${INDEX_CONTENT}"
+          grep -Eq '^Version:[[:space:]]+0\.1\.5\+rocky2$' "${INDEX_CONTENT}"
+          grep -Eq '^Architecture:[[:space:]]+arm64$' "${INDEX_CONTENT}"
+
+      - name: Upload public APT feed and public key artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rocky-apt-smoke-public-feed
+          path: |
+            ${{ runner.temp }}/rocky-apt-smoke-artifact/feed
+            ${{ runner.temp }}/rocky-apt-smoke-artifact/rocky-apt-smoke.asc
+          retention-days: 3
+          if-no-files-found: error
