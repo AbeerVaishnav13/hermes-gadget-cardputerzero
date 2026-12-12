@@ -1,0 +1,11 @@
+# Example sudoers drop-in for /etc/sudoers.d/rocky-apt
+# Install manually as root with mode 0440 after validating with:
+#   visudo -cf /etc/sudoers.d/rocky-apt
+#
+# Requires sudo >= 1.9.10 for anchored regex command-line argument matching.
+# Scoped exclusively to user 'qbeer' invoking /usr/lib/hermes-gadget/rocky-apt
+# with exact canonical version arguments: install x.y.z+rockyN
+
+Defaults!/usr/lib/hermes-gadget/rocky-apt env_reset, !env_keep, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+
+qbeer ALL=(root) NOPASSWD: /usr/lib/hermes-gadget/rocky-apt ^install [0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*$

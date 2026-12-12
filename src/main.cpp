@@ -12,11 +12,13 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -41,6 +43,7 @@
 #include "port/overlay.hpp"
 #include "port/png.hpp"
 #include "port/profile.hpp"
+#include "port/rocky_apt_process.hpp"
 #include "port/updater.hpp"
 #include "text/strings.hpp"
 
@@ -496,11 +499,104 @@ int CZ_ENTRY(int argc, char** argv) {
     setup.open(v, first_run);
     overlay.open_page([&setup](hg::Canvas& c) { setup.paint(c); });
   };
+  bool apt_screen_open = false;
+  bool apt_installing = false;
+  std::string apt_target_version;
+  std::future<cz::RockyAptResult> apt_future;
+
   cz::AppMenu::Hooks menu_hooks;
-  menu_hooks.closed = [&] { overlay.close(); };
+  menu_hooks.closed = [&] {
+    apt_screen_open = false;
+    overlay.close();
+  };
   menu_hooks.changed = [&] { overlay.page_changed(); };
   cz::AppMenu menu(menu_hooks);
-  auto open_menu = [&] {
+  std::function<void()> open_menu;
+  std::function<void()> show_apt_progress;
+  std::function<void(const cz::RockyAptResult&)> show_apt_result;
+  std::function<void()> start_update_check;
+  std::function<void(const std::string&)> start_update_install;
+
+  show_apt_progress = [&] {
+    apt_screen_open = true;
+    std::vector<cz::AppMenu::Entry> e;
+    if (apt_installing) {
+      const std::string title = apt_target_version.empty() ? "Installing update..." : "Installing " + apt_target_version + "...";
+      e.push_back({title, "please wait", [&] { show_apt_progress(); }, ""});
+    } else {
+      e.push_back({"Checking for updates...", "Rocky " CZ_VERSION, [&] { show_apt_progress(); }, ""});
+    }
+    e.push_back({"Back", "return to menu", [&] { open_menu(); }, ""});
+    menu.open(std::move(e), "Rocky updates");
+    overlay.open_page([&menu](hg::Canvas& c) { menu.paint(c); });
+  };
+
+  start_update_check = [&] {
+    if (!apt_future.valid()) {
+      apt_installing = false;
+      apt_target_version.clear();
+      apt_future = std::async(std::launch::async, [] { return cz::rocky_apt_run(); });
+    }
+    show_apt_progress();
+  };
+
+  start_update_install = [&](const std::string& ver) {
+    if (ver.empty()) return;
+    if (!apt_future.valid()) {
+      apt_installing = true;
+      apt_target_version = ver;
+      apt_future = std::async(std::launch::async, [ver] { return cz::rocky_apt_run(ver); });
+    }
+    show_apt_progress();
+  };
+
+  show_apt_result = [&](const cz::RockyAptResult& res) {
+    using AptState = decltype(res.state);
+    apt_screen_open = true;
+    std::vector<cz::AppMenu::Entry> e;
+    switch (res.state) {
+      case AptState::Current: {
+        const std::string ver = res.version.empty() ? std::string(CZ_VERSION) : res.version;
+        e.push_back({"Up to date", "Rocky " + ver, [&, res] { show_apt_result(res); }, ""});
+        e.push_back({"Check again", "re-check for updates", [&] { start_update_check(); }, ""});
+        break;
+      }
+      case AptState::Available: {
+        const std::string ver = res.version;
+        if (!ver.empty()) {
+          e.push_back({"Update available", "version " + ver, [&, res] { show_apt_result(res); }, ""});
+          e.push_back({"Install " + ver, "download and install update", [&, ver] { start_update_install(ver); },
+                       "Install Rocky " + ver + "?"});
+        } else {
+          e.push_back({"Update failed", "missing update version", [&, res] { show_apt_result(res); }, ""});
+          e.push_back({"Try again", "check for updates again", [&] { start_update_check(); }, ""});
+        }
+        break;
+      }
+      case AptState::NotEnrolled:
+        e.push_back({"Not enrolled", "updates are not configured", [&, res] { show_apt_result(res); }, ""});
+        break;
+      case AptState::Installed: {
+        const std::string detail = res.version.empty() ? "restart Rocky to use it" : "Rocky " + res.version + " ready";
+        e.push_back({"Update installed", detail, [&, res] { show_apt_result(res); }, ""});
+        e.push_back({"Restart now", "relaunch Rocky", [&] { relaunch_self(); }, ""});
+        break;
+      }
+      case AptState::Error:
+      default: {
+        const std::string detail = res.version.empty() ? "could not check or install" : res.version;
+        e.push_back({"Update failed", detail, [&, res] { show_apt_result(res); }, ""});
+        e.push_back({"Try again", "check for updates again", [&] { start_update_check(); }, ""});
+        break;
+      }
+    }
+    e.push_back({"Back", "return to menu", [&] { open_menu(); }, ""});
+    menu.open(std::move(e), "Rocky updates");
+    overlay.open_page([&menu](hg::Canvas& c) { menu.paint(c); });
+  };
+
+  open_menu = [&] {
+    apt_screen_open = false;
     std::vector<cz::AppMenu::Entry> e;
     using cz::Str;
     using cz::tr;
@@ -520,6 +616,7 @@ int CZ_ENTRY(int argc, char** argv) {
                    if (router) router->opened_from_menu();
                  },
                  ""});
+    e.push_back({"Check for updates", "check for a newer Rocky package", [&] { start_update_check(); }, ""});
     e.push_back({tr(Str::MenuClose), tr(Str::MenuCloseDetail), nullptr, ""});
     menu.open(std::move(e), "Rocky " CZ_VERSION);
     overlay.open_page([&menu](hg::Canvas& c) { menu.paint(c); });
@@ -738,6 +835,22 @@ int CZ_ENTRY(int argc, char** argv) {
     if (transport->take_lost()) app.on_transport_closed("disconnected");
     follow_language();  // a key just changed it: before the next frame is drawn
     probe.tick();
+    if (apt_future.valid() &&
+        apt_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      const cz::RockyAptResult res = apt_future.get();
+      apt_installing = false;
+      using AptState = decltype(res.state);
+      const char* state_name = res.state == AptState::Current       ? "current"
+                               : res.state == AptState::Available   ? "available"
+                               : res.state == AptState::NotEnrolled ? "not_enrolled"
+                               : res.state == AptState::Installed   ? "installed"
+                                                                    : "error";
+      sys.log_from(res.state == AptState::Error ? hg::LogLevel::Warn : hg::LogLevel::Info, "update",
+                   std::string("apt ") + state_name + (res.version.empty() ? "" : " " + res.version));
+      if (apt_screen_open && menu.is_open() && overlay.page_open() && !setup.is_open()) {
+        show_apt_result(res);
+      }
+    }
     keys.tick();
     overlay.tick(now);
     // Wherever the user could get stuck without SSH, the way out is on screen.

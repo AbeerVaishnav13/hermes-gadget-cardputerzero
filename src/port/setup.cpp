@@ -421,16 +421,18 @@ bool AppMenu::key(const Key& k) {
 void AppMenu::paint(hg::Canvas& c) const {
   using ui::pick;  // the narrow build's number and the wide build's (metrics.hpp)
   const int W = c.width(), H = c.height();
+  const int bar_h = pick(12, 16);
   c.fill_rect(0, 0, W, H, kBg);
   c.fill_rect(0, 0, W, 16, kBg);
   c.text(6, pick(3, 2), title_, 1, kText);
   int y = pick(20, 19);
+  const int row_h = entries_.size() > 5 ? (H - bar_h - y) / static_cast<int>(entries_.size()) : pick(25, 27);
   for (size_t i = 0; i < entries_.size(); ++i) {
     const bool on = static_cast<int>(i) == sel_;
-    if (on) c.fill_rect(2, y - pick(2, 1), W - 4, pick(24, 27), kBar);
+    if (on) c.fill_rect(2, y - pick(2, 1), W - 4, row_h - 1, kBar);
     c.text(8, y, std::to_string(i + 1) + " " + entries_[i].label, 1, on ? kAccent : kText);
-    c.text(20, y + pick(11, 13), entries_[i].detail, 1, kDim);
-    y += pick(25, 27);
+    c.text(20, y + (entries_.size() > 5 ? 10 : pick(11, 13)), entries_[i].detail, 1, kDim);
+    y += row_h;
   }
   if (confirming_) {
     const std::string& q = entries_[static_cast<size_t>(sel_)].confirm;
@@ -445,7 +447,6 @@ void AppMenu::paint(hg::Canvas& c) const {
     }
     c.text(18, box_y + pick(48, 60), tr(Str::MenuYesNo), 1, kAccent);
   }
-  const int bar_h = pick(12, 16);
   c.fill_rect(0, H - bar_h, W, bar_h, kBg);
   c.text(6, H - bar_h + 2, tr(Str::MenuFooter), 1, kDim);
 }

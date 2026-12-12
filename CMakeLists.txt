@@ -105,6 +105,8 @@ add_executable(hermes-gadget src/launcher.cpp ${CZ_VARIANT_OBJECTS})
 target_link_libraries(hermes-gadget PRIVATE cz_app)
 target_compile_options(hermes-gadget PRIVATE -Wall -Wextra)
 install(TARGETS hermes-gadget RUNTIME DESTINATION bin)
+install(PROGRAMS packaging/rocky-apt DESTINATION lib/hermes-gadget)
+install(FILES packaging/rocky-apt.sudoers.example DESTINATION share/hermes-gadget)
 
 if(CZ_BUILD_TESTS)
   enable_testing()

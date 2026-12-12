@@ -651,6 +651,25 @@ async def scenario(run: Run, args) -> None:
         await run.wait_screen("ready")
         return f"dashboard v{s.dashboard_version}"
 
+    async def rocky_updates_unconfigured():
+        if not isinstance(run.t, LocalTarget) or Path("/usr/lib/hermes-gadget/rocky-apt").exists():
+            return "skipped: requires a local host without the installed helper"
+        await run.key("F2")
+        await run.shot("rocky-update-menu")
+        await run.key("5")
+        for _ in range(40):
+            log = (run.t.work / "app.log").read_text(errors="replace")
+            if "apt not_enrolled" in log or "apt error" in log:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("Check for updates did not report an unavailable helper or enrollment")
+        await run.shot("rocky-update-unconfigured")
+        assert "apt installed" not in log
+        await run.key("ESC")
+        await run.wait_screen("ready")
+        return "F2 updater reports missing setup without installing"
+
     async def settings_help():
         await run.key("F2")  # the app's menu
         await asyncio.sleep(0.3)
@@ -970,7 +989,7 @@ async def scenario(run: Run, args) -> None:
         ("cards: plain, list+progress in place, QR", cards), ("notice", notice), ("image", image),
         ("yes/no question", prompt), ("choice", choice), ("device actions as agent tools", actions),
         ("sensors and events", sensors_events), ("voice: hold SPACE, loopback reply", voice),
-        ("settings and key help", settings_help),
+        ("settings and key help", settings_help), ("Rocky updater unconfigured", rocky_updates_unconfigured),
         ("Hermes profiles and a colour face", profiles_and_face), ("interpreter mode", interpreter),
         ("diagnostics", diag), ("camera.capture", camera), ("new session (Ctrl+N)", new_session),
         ("acoustic loop: speaker to app microphone to hub", acoustic_mic),

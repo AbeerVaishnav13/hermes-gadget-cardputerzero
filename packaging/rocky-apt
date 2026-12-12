@@ -1,0 +1,384 @@
+#!/bin/bash
+set -euo pipefail
+
+umask 077
+exec </dev/null
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export LC_ALL="C"
+export LANG="C"
+export LANGUAGE="C"
+export DEBIAN_FRONTEND="noninteractive"
+export APT_LISTCHANGES_FRONTEND="none"
+unset APT_CONFIG
+
+readonly SOURCE_LIST="/etc/apt/sources.list.d/rocky-cpz-staging.list"
+readonly KEYRING="/etc/apt/keyrings/rocky-cpz-staging.gpg"
+readonly PACKAGE="hermes-gadget:arm64"
+readonly VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*$'
+
+readonly APT_GET="/usr/bin/apt-get"
+readonly APT_CACHE="/usr/bin/apt-cache"
+readonly DPKG="/usr/bin/dpkg"
+readonly DPKG_QUERY="/usr/bin/dpkg-query"
+readonly ID_BIN="/usr/bin/id"
+readonly FIND_BIN="/usr/bin/find"
+
+MKTEMP_BIN="/usr/bin/mktemp"
+[[ -x "$MKTEMP_BIN" ]] || MKTEMP_BIN="/bin/mktemp"
+readonly MKTEMP_BIN
+
+RM_BIN="/usr/bin/rm"
+[[ -x "$RM_BIN" ]] || RM_BIN="/bin/rm"
+readonly RM_BIN
+
+MKDIR_BIN="/usr/bin/mkdir"
+[[ -x "$MKDIR_BIN" ]] || MKDIR_BIN="/bin/mkdir"
+readonly MKDIR_BIN
+
+CHMOD_BIN="/usr/bin/chmod"
+[[ -x "$CHMOD_BIN" ]] || CHMOD_BIN="/bin/chmod"
+readonly CHMOD_BIN
+
+CHOWN_BIN="/usr/bin/chown"
+[[ -x "$CHOWN_BIN" ]] || CHOWN_BIN="/bin/chown"
+readonly CHOWN_BIN
+
+TMP_DIR=""
+APT_OPTS=()
+
+cleanup() {
+    if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+        "$RM_BIN" -rf -- "$TMP_DIR" || true
+    fi
+}
+trap cleanup EXIT
+
+die() {
+    printf 'rocky-apt: %s\n' "$*" >&2
+    exit 1
+}
+
+die_code() {
+    local code="$1"
+    shift
+    printf 'rocky-apt: %s\n' "$*" >&2
+    exit "$code"
+}
+
+trim() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
+verify_root_owned_dir() {
+    local dir="$1"
+    local uid mode info
+    if [[ ! -d "$dir" || -L "$dir" ]]; then
+        die "directory must exist and not be a symlink: ${dir}"
+    fi
+    info="$("$FIND_BIN" -P "$dir" -maxdepth 0 -type d -printf '%U %m\n')" || die "cannot inspect directory: ${dir}"
+    read -r uid mode <<< "$info"
+    if [[ "$uid" != "0" ]]; then
+        die "directory must be owned by root: ${dir}"
+    fi
+    if (( (8#$mode & 022) != 0 )); then
+        die "directory must not be group- or world-writable: ${dir}"
+    fi
+}
+
+verify_root_owned_file() {
+    local file="$1"
+    local uid mode info
+    if [[ ! -f "$file" || -L "$file" ]]; then
+        die "file must be a regular file and not a symlink: ${file}"
+    fi
+    info="$("$FIND_BIN" -P "$file" -maxdepth 0 -type f -printf '%U %m\n')" || die "cannot inspect file: ${file}"
+    read -r uid mode <<< "$info"
+    if [[ "$uid" != "0" ]]; then
+        die "file must be owned by root: ${file}"
+    fi
+    if (( (8#$mode & 022) != 0 )); then
+        die "file must not be group- or world-writable: ${file}"
+    fi
+}
+
+validate_enrollment() {
+    if [[ ! -e "$SOURCE_LIST" && ! -L "$SOURCE_LIST" ]]; then
+        die_code 3 "not enrolled: missing ${SOURCE_LIST}"
+    fi
+
+    verify_root_owned_dir "/etc/apt/sources.list.d"
+    verify_root_owned_file "$SOURCE_LIST"
+
+    local raw_line line active_line="" active_count=0
+    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+        line="$(trim "$raw_line")"
+        if [[ -z "$line" || "$line" == \#* ]]; then
+            continue
+        fi
+        active_count=$((active_count + 1))
+        if (( active_count > 1 )); then
+            die "invalid enrollment: expected single active source in ${SOURCE_LIST}"
+        fi
+        active_line="$line"
+    done <"$SOURCE_LIST"
+
+    if (( active_count == 0 )); then
+        die_code 3 "not enrolled: no enabled source in ${SOURCE_LIST}"
+    fi
+
+    if [[ "$active_line" == *#* ]]; then
+        die "invalid enrollment: inline comments are not permitted in ${SOURCE_LIST}"
+    fi
+
+    if [[ ! "$active_line" =~ ^deb[[:space:]]+\[([^][]+)\][[:space:]]+(.+)$ ]]; then
+        die "invalid enrollment: expected single flat deb source with bracketed options in ${SOURCE_LIST}"
+    fi
+
+    local opts_str="${BASH_REMATCH[1]}"
+    local rest="${BASH_REMATCH[2]}"
+    local -a opt_tokens=()
+    local -a rest_tokens=()
+    read -r -a opt_tokens <<< "$opts_str"
+    read -r -a rest_tokens <<< "$rest"
+
+    if (( ${#opt_tokens[@]} == 0 )); then
+        die "invalid enrollment: empty options block in ${SOURCE_LIST}"
+    fi
+
+    local tok key val has_signed_by=0
+    for tok in "${opt_tokens[@]}"; do
+        if [[ ! "$tok" =~ ^([a-zA-Z0-9_-]+)=(.+)$ ]]; then
+            die "invalid enrollment: malformed option '${tok}' in ${SOURCE_LIST}"
+        fi
+        key="${BASH_REMATCH[1],,}"
+        val="${BASH_REMATCH[2]}"
+        case "$key" in
+            signed-by)
+                if (( has_signed_by != 0 )); then
+                    die "invalid enrollment: duplicate signed-by option in ${SOURCE_LIST}"
+                fi
+                if [[ "$val" != "$KEYRING" ]]; then
+                    die "invalid enrollment: signed-by must be exactly ${KEYRING}"
+                fi
+                has_signed_by=1
+                ;;
+            arch)
+                if [[ "$val" != "arm64" ]]; then
+                    die "invalid enrollment: arch option must be arm64"
+                fi
+                ;;
+            *)
+                die "invalid enrollment: disallowed apt source option '${key}'"
+                ;;
+        esac
+    done
+
+    if (( has_signed_by != 1 )); then
+        die "invalid enrollment: missing required signed-by=${KEYRING}"
+    fi
+
+    if (( ${#rest_tokens[@]} < 2 )); then
+        die "invalid enrollment: missing URI or suite in ${SOURCE_LIST}"
+    fi
+
+    local uri="${rest_tokens[0]}"
+    local suite="${rest_tokens[1]}"
+
+    if [[ ! "$uri" =~ ^https?://[^[:space:]]+$ ]]; then
+        die "invalid enrollment: source URI must use http:// or https://"
+    fi
+    if [[ "$uri" =~ ^https?://[^/]*@ ]]; then
+        die "invalid enrollment: credentials are not permitted in source URI"
+    fi
+    if [[ ! "$suite" =~ ^[a-zA-Z0-9._/-]+$ ]]; then
+        die "invalid enrollment: invalid suite '${suite}'"
+    fi
+
+    local i comp
+    for (( i = 2; i < ${#rest_tokens[@]}; i++ )); do
+        comp="${rest_tokens[i]}"
+        if [[ ! "$comp" =~ ^[a-zA-Z0-9._/-]+$ ]]; then
+            die "invalid enrollment: invalid component '${comp}'"
+        fi
+    done
+
+    verify_root_owned_dir "/etc/apt/keyrings"
+    if [[ ! -e "$KEYRING" && ! -L "$KEYRING" ]]; then
+        die "invalid enrollment: missing keyring ${KEYRING}"
+    fi
+    verify_root_owned_file "$KEYRING"
+    if [[ ! -s "$KEYRING" ]]; then
+        die "invalid enrollment: keyring is empty: ${KEYRING}"
+    fi
+}
+
+setup_apt_env() {
+    TMP_DIR="$("$MKTEMP_BIN" -d /tmp/rocky-apt.XXXXXX)"
+    "$MKDIR_BIN" -p \
+        "${TMP_DIR}/lists/partial" \
+        "${TMP_DIR}/cache/archives/partial" \
+        "${TMP_DIR}/log"
+
+    if [[ "$("$ID_BIN" -u)" -eq 0 ]]; then
+        "$CHMOD_BIN" 0755 \
+            "$TMP_DIR" \
+            "${TMP_DIR}/lists" \
+            "${TMP_DIR}/cache" \
+            "${TMP_DIR}/cache/archives" \
+            "${TMP_DIR}/log"
+        if "$ID_BIN" -u _apt >/dev/null 2>&1; then
+            "$CHOWN_BIN" _apt:root \
+                "${TMP_DIR}/lists/partial" \
+                "${TMP_DIR}/cache/archives/partial"
+            "$CHMOD_BIN" 0700 \
+                "${TMP_DIR}/lists/partial" \
+                "${TMP_DIR}/cache/archives/partial"
+        fi
+    fi
+
+    APT_OPTS=(
+        -o "Dir::Etc::sourcelist=${SOURCE_LIST}"
+        -o "Dir::Etc::sourceparts=-"
+        -o "Dir::Etc::preferences=/dev/null"
+        -o "Dir::Etc::preferencesparts=-"
+        -o "Dir::State::lists=${TMP_DIR}/lists"
+        -o "Dir::State::status=/var/lib/dpkg/status"
+        -o "Dir::Cache=${TMP_DIR}/cache"
+        -o "Dir::Log=${TMP_DIR}/log"
+        -o "APT::Get::List-Cleanup=1"
+        -o "APT::Update::Error-Mode=any"
+        -o "APT::Get::AllowUnauthenticated=false"
+        -o "Acquire::AllowInsecureRepositories=false"
+        -o "Acquire::AllowWeakRepositories=false"
+        -o "Acquire::AllowDowngradeToInsecureRepositories=false"
+        -o "Acquire::Check-Valid-Until=true"
+        -o "Acquire::Check-Date=true"
+        -o "Acquire::Retries=0"
+        -o "Acquire::http::Timeout=15"
+        -o "Acquire::https::Timeout=15"
+        -o "Acquire::ftp::Timeout=15"
+        -o "Acquire::Languages=none"
+    )
+}
+
+get_installed_version() {
+    local out status ver
+    if ! out="$("$DPKG_QUERY" -W -f='${db:Status-Status}\t${Version}\n' "$PACKAGE" 2>/dev/null)"; then
+        die "package ${PACKAGE} is not installed"
+    fi
+    IFS=$'\t' read -r status ver <<< "$out"
+    if [[ "$status" != "installed" || -z "$ver" ]]; then
+        die "package ${PACKAGE} is not in installed state (status: ${status:-unknown})"
+    fi
+    printf '%s' "$ver"
+}
+
+run_apt_update() {
+    local update_log="${TMP_DIR}/update.log"
+    local line
+    if ! "$APT_GET" "${APT_OPTS[@]}" update >"$update_log" 2>&1; then
+        printf 'rocky-apt: apt-get update failed\n' >&2
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            printf '%s\n' "$line" >&2
+        done <"$update_log"
+        exit 1
+    fi
+}
+
+get_candidate_version() {
+    local policy_out line cand=""
+    if ! policy_out="$("$APT_CACHE" "${APT_OPTS[@]}" policy "$PACKAGE" 2>/dev/null)"; then
+        die "apt-cache policy failed for ${PACKAGE}"
+    fi
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^[[:space:]]*Candidate:[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]]; then
+            cand="${BASH_REMATCH[1]}"
+            break
+        fi
+    done <<< "$policy_out"
+    if [[ -z "$cand" || "$cand" == "(none)" ]]; then
+        die "no candidate version found for ${PACKAGE}"
+    fi
+    printf '%s' "$cand"
+}
+
+cmd_check() {
+    validate_enrollment
+
+    local current candidate
+    current="$(get_installed_version)"
+
+    setup_apt_env
+    run_apt_update
+    candidate="$(get_candidate_version)"
+
+    if "$DPKG" --compare-versions "$candidate" gt "$current"; then
+        if [[ ! "$candidate" =~ $VERSION_RE ]]; then
+            die "candidate version does not match canonical format: ${candidate}"
+        fi
+        printf 'AVAILABLE %s\n' "$candidate"
+    else
+        printf 'CURRENT\n'
+    fi
+}
+
+cmd_install() {
+    local target="$1"
+
+    if [[ "$("$ID_BIN" -u)" -ne 0 ]]; then
+        die "install requires root privileges"
+    fi
+    if [[ ! "$target" =~ $VERSION_RE ]]; then
+        die "invalid target version format: ${target}"
+    fi
+
+    validate_enrollment
+
+    local current candidate install_log installed_after line
+    current="$(get_installed_version)"
+    if ! "$DPKG" --compare-versions "$target" gt "$current"; then
+        die "target version ${target} is not higher than installed version ${current}"
+    fi
+
+    setup_apt_env
+    run_apt_update
+    candidate="$(get_candidate_version)"
+
+    if [[ "$candidate" != "$target" ]]; then
+        die "target version ${target} does not match fresh signed candidate ${candidate}"
+    fi
+
+    install_log="${TMP_DIR}/install.log"
+    if ! "$APT_GET" "${APT_OPTS[@]}" \
+        -o "Dpkg::Options::=--force-confdef" \
+        -o "Dpkg::Options::=--force-confold" \
+        --only-upgrade --no-remove --no-install-recommends -y \
+        install "${PACKAGE}=${target}" >"$install_log" 2>&1; then
+        printf 'rocky-apt: apt-get install failed for %s=%s\n' "$PACKAGE" "$target" >&2
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            printf '%s\n' "$line" >&2
+        done <"$install_log"
+        exit 1
+    fi
+
+    installed_after="$(get_installed_version)"
+    if [[ "$installed_after" != "$target" ]]; then
+        die "post-install dpkg verification failed: expected ${target}, got ${installed_after}"
+    fi
+}
+
+main() {
+    if [[ $# -eq 1 && "$1" == "check" ]]; then
+        cmd_check
+    elif [[ $# -eq 2 && "$1" == "install" ]]; then
+        cmd_install "$2"
+    else
+        die_code 2 "usage: rocky-apt check | rocky-apt install <x.y.z+rockyN>"
+    fi
+}
+
+main "$@"
