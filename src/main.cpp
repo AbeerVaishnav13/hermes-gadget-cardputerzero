@@ -501,6 +501,7 @@ int CZ_ENTRY(int argc, char** argv) {
   };
   bool apt_screen_open = false;
   bool apt_installing = false;
+  bool apt_restart_pending = false;
   std::string apt_target_version;
   std::future<cz::RockyAptResult> apt_future;
 
@@ -532,6 +533,10 @@ int CZ_ENTRY(int argc, char** argv) {
   };
 
   start_update_check = [&] {
+    if (apt_restart_pending) {
+      show_apt_result({cz::RockyAptResult::State::Installed, apt_target_version});
+      return;
+    }
     if (!apt_future.valid()) {
       apt_installing = false;
       apt_target_version.clear();
@@ -556,8 +561,7 @@ int CZ_ENTRY(int argc, char** argv) {
     std::vector<cz::AppMenu::Entry> e;
     switch (res.state) {
       case AptState::Current: {
-        const std::string ver = res.version.empty() ? std::string(CZ_VERSION) : res.version;
-        e.push_back({"Up to date", "Rocky " + ver, [&, res] { show_apt_result(res); }, ""});
+        e.push_back({"Up to date", "no newer package found", [&, res] { show_apt_result(res); }, ""});
         e.push_back({"Check again", "re-check for updates", [&] { start_update_check(); }, ""});
         break;
       }
@@ -840,6 +844,7 @@ int CZ_ENTRY(int argc, char** argv) {
       const cz::RockyAptResult res = apt_future.get();
       apt_installing = false;
       using AptState = decltype(res.state);
+      if (res.state == AptState::Installed) apt_restart_pending = true;
       const char* state_name = res.state == AptState::Current       ? "current"
                                : res.state == AptState::Available   ? "available"
                                : res.state == AptState::NotEnrolled ? "not_enrolled"
