@@ -1,0 +1,348 @@
+name: Rocky APT Staging
+
+on:
+  push:
+    branches: [rocky-ui]
+    paths: [.github/workflows/rocky-apt-staging.yml]
+
+env:
+  # Promote only an already-published release. Bump this on rocky-ui after release verification.
+  RELEASE_TAG: rocky-v0.1.5+rocky4
+
+concurrency:
+  group: rocky-apt-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and sign Rocky APT staging feed
+    if: github.repository == 'AbeerVaishnav13/hermes-gadget-cardputerzero' && github.ref == 'refs/heads/rocky-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Validate push context and release tag
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REPOSITORY}" != "AbeerVaishnav13/hermes-gadget-cardputerzero" ]]; then
+            echo "Disallowed repository: ${GITHUB_REPOSITORY}" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" != "refs/heads/rocky-ui" ]]; then
+            echo "Disallowed ref: ${GITHUB_REF}" >&2
+            exit 1
+          fi
+          tag_re='^rocky-v[0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*$'
+          if [[ ! "${RELEASE_TAG}" =~ ${tag_re} ]]; then
+            echo "Invalid release_tag '${RELEASE_TAG}'; must match ${tag_re}" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install APT and GnuPG tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg
+
+      - name: Download release package, verify SHA256SUMS, and assert dpkg fields
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          EXPECTED_VERSION="${RELEASE_TAG#rocky-v}"
+          DEB_NAME="hermes-gadget_${EXPECTED_VERSION}_arm64.deb"
+          DOWNLOAD_DIR="${RUNNER_TEMP}/rocky-apt-downloads"
+          DEB_PATH="${DOWNLOAD_DIR}/${DEB_NAME}"
+          SUMS_PATH="${DOWNLOAD_DIR}/SHA256SUMS"
+          FILTERED_SUMS="${DOWNLOAD_DIR}/expected.sha256"
+
+          rm -rf "${DOWNLOAD_DIR}"
+          mkdir -p "${DOWNLOAD_DIR}"
+
+          gh release download "${RELEASE_TAG}" \
+            --repo AbeerVaishnav13/hermes-gadget-cardputerzero \
+            --pattern "${DEB_NAME}" \
+            --pattern SHA256SUMS \
+            --dir "${DOWNLOAD_DIR}"
+
+          test -f "${DEB_PATH}"
+          test -f "${SUMS_PATH}"
+
+          awk -v name="${DEB_NAME}" '
+            $1 ~ /^[0-9a-fA-F]{64}$/ && ($2 == name || $2 == "./" name) && NF == 2 {
+              print $1 "  " name
+            }
+          ' "${SUMS_PATH}" > "${FILTERED_SUMS}"
+
+          if [[ "$(wc -l < "${FILTERED_SUMS}")" -ne 1 ]]; then
+            echo "Expected exactly one SHA256SUMS entry for ${DEB_NAME}" >&2
+            exit 1
+          fi
+
+          (
+            cd "${DOWNLOAD_DIR}"
+            sha256sum -c --strict "${FILTERED_SUMS}"
+          )
+
+          PKG_NAME="$(dpkg-deb -f -- "${DEB_PATH}" Package)"
+          PKG_ARCH="$(dpkg-deb -f -- "${DEB_PATH}" Architecture)"
+          PKG_VER="$(dpkg-deb -f -- "${DEB_PATH}" Version)"
+
+          if [[ "${PKG_NAME}" != "hermes-gadget" ]]; then
+            echo "Unexpected Package field: ${PKG_NAME}" >&2
+            exit 1
+          fi
+          if [[ "${PKG_ARCH}" != "arm64" ]]; then
+            echo "Unexpected Architecture field: ${PKG_ARCH}" >&2
+            exit 1
+          fi
+          if [[ "${PKG_VER}" != "${EXPECTED_VERSION}" ]]; then
+            echo "Unexpected Version field: ${PKG_VER} (expected ${EXPECTED_VERSION})" >&2
+            exit 1
+          fi
+
+      - name: Import dedicated staging signing key
+        env:
+          ROCKY_APT_STAGING_KEY: ${{ secrets.ROCKY_APT_STAGING_KEY }}
+          ROCKY_APT_STAGING_FPR: ${{ vars.ROCKY_APT_STAGING_FPR }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ROCKY_APT_STAGING_KEY}" ]]; then
+            echo "ROCKY_APT_STAGING_KEY secret is not set" >&2
+            exit 1
+          fi
+          if [[ ! "${ROCKY_APT_STAGING_FPR}" =~ ^[0-9A-F]{40}$ ]]; then
+            echo "ROCKY_APT_STAGING_FPR must be a 40-character uppercase hex fingerprint" >&2
+            exit 1
+          fi
+
+          GNUPGHOME="${RUNNER_TEMP}/rocky-apt-gnupg"
+          rm -rf "${GNUPGHOME}"
+          mkdir -p "${GNUPGHOME}"
+          chmod 700 "${GNUPGHOME}"
+
+          gpg --homedir "${GNUPGHOME}" --batch --no-tty --quiet --import <<< "${ROCKY_APT_STAGING_KEY}"
+
+          SEC_COUNT="$(gpg --homedir "${GNUPGHOME}" --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "sec" { count++ } END { print count + 0 }')"
+          if [[ "${SEC_COUNT}" -ne 1 ]]; then
+            echo "Expected exactly one imported secret key, found ${SEC_COUNT}" >&2
+            exit 1
+          fi
+
+          if ! gpg --homedir "${GNUPGHOME}" --batch --with-colons --list-secret-keys "${ROCKY_APT_STAGING_FPR}" 2>/dev/null \
+            | grep -Fxq "fpr:::::::::${ROCKY_APT_STAGING_FPR}:"; then
+            echo "Imported secret key does not match pinned fingerprint ${ROCKY_APT_STAGING_FPR}" >&2
+            exit 1
+          fi
+
+      - name: Build signed APT feed and verify output
+        env:
+          ROCKY_APT_STAGING_FPR: ${{ vars.ROCKY_APT_STAGING_FPR }}
+        run: |
+          set -euo pipefail
+          EXPECTED_VERSION="${RELEASE_TAG#rocky-v}"
+          DEB_NAME="hermes-gadget_${EXPECTED_VERSION}_arm64.deb"
+          DEB_PATH="${RUNNER_TEMP}/rocky-apt-downloads/${DEB_NAME}"
+          GNUPGHOME="${RUNNER_TEMP}/rocky-apt-gnupg"
+          FEED_DIR="${RUNNER_TEMP}/rocky-apt-staging-feed"
+
+          rm -rf "${FEED_DIR}"
+
+          GNUPGHOME="${GNUPGHOME}" ROCKY_APT_SIGNER="${ROCKY_APT_STAGING_FPR}" \
+            bash tools/build-rocky-apt-feed.sh "${FEED_DIR}" "${DEB_PATH}"
+
+          gpg --homedir "${GNUPGHOME}" --batch --no-tty --export "${ROCKY_APT_STAGING_FPR}" \
+            > "${FEED_DIR}/rocky-cpz-staging.gpg"
+          chmod 0644 "${FEED_DIR}/rocky-cpz-staging.gpg"
+          test -s "${FEED_DIR}/rocky-cpz-staging.gpg"
+
+          test -f "${FEED_DIR}/InRelease"
+          test -f "${FEED_DIR}/Release"
+          gpgv --keyring "${FEED_DIR}/rocky-cpz-staging.gpg" "${FEED_DIR}/InRelease"
+
+          PUBLISHED_DEB="${FEED_DIR}/pool/${DEB_NAME}"
+          test -f "${PUBLISHED_DEB}"
+          cmp "${DEB_PATH}" "${PUBLISHED_DEB}"
+
+          grep -Fxq "Package: hermes-gadget" "${FEED_DIR}/Packages"
+          grep -Fxq "Version: ${EXPECTED_VERSION}" "${FEED_DIR}/Packages"
+          grep -Fxq "Architecture: arm64" "${FEED_DIR}/Packages"
+
+          (
+            cd "${FEED_DIR}"
+            find . -maxdepth 3 -type f ! -name 'SHA256SUMS' -printf '%P\n' \
+              | LC_ALL=C sort \
+              | xargs -r sha256sum > SHA256SUMS
+            chmod 0644 SHA256SUMS
+            sha256sum -c --strict SHA256SUMS
+          )
+
+      - name: Clean up GnuPG home
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP}/rocky-apt-gnupg"
+
+      - name: Upload signed staging APT feed artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rocky-apt-staging-feed
+          path: ${{ runner.temp }}/rocky-apt-staging-feed
+          retention-days: 3
+          if-no-files-found: error
+          include-hidden-files: false
+
+  publish:
+    name: Publish Rocky APT staging feed to apt-staging
+    needs: build
+    if: github.repository == 'AbeerVaishnav13/hermes-gadget-cardputerzero' && github.ref == 'refs/heads/rocky-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Download signed staging APT feed artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rocky-apt-staging-feed
+          path: ${{ runner.temp }}/rocky-apt-staging-feed
+
+      - name: Publish feed to apt-staging branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REPOSITORY}" != "AbeerVaishnav13/hermes-gadget-cardputerzero" ]]; then
+            echo "Disallowed repository: ${GITHUB_REPOSITORY}" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" != "refs/heads/rocky-ui" ]]; then
+            echo "Disallowed ref: ${GITHUB_REF}" >&2
+            exit 1
+          fi
+
+          tag_re='^rocky-v[0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*$'
+          if [[ ! "${RELEASE_TAG}" =~ ${tag_re} ]]; then
+            echo "Invalid release_tag '${RELEASE_TAG}'; must match ${tag_re}" >&2
+            exit 1
+          fi
+
+          CANDIDATE_VERSION="${RELEASE_TAG#rocky-v}"
+          FEED_DIR="${RUNNER_TEMP}/rocky-apt-staging-feed"
+          REPO_DIR="${RUNNER_TEMP}/apt-staging-repo"
+          CRED_HELPER="${RUNNER_TEMP}/git-cred-helper.sh"
+          REMOTE_URL="https://github.com/AbeerVaishnav13/hermes-gadget-cardputerzero.git"
+          TARGET_BRANCH="apt-staging"
+
+          cleanup() {
+            rm -f "${CRED_HELPER}"
+            rm -rf "${REPO_DIR}"
+          }
+          trap cleanup EXIT
+
+          (
+            cd "${FEED_DIR}"
+            test -f SHA256SUMS
+            test -f rocky-cpz-staging.gpg
+            test -f InRelease
+            test -f Packages
+            sha256sum -c --strict SHA256SUMS
+            gpgv --keyring rocky-cpz-staging.gpg InRelease
+            grep -Fxq "Version: ${CANDIDATE_VERSION}" Packages
+          )
+
+          cat > "${CRED_HELPER}" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "${1:-}" == "get" ]]; then
+            printf 'username=x-access-token\n'
+            printf 'password=%s\n' "${GITHUB_TOKEN}"
+          fi
+          EOF
+          chmod 0700 "${CRED_HELPER}"
+
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0="credential.https://github.com.helper"
+          export GIT_CONFIG_VALUE_0=""
+          export GIT_CONFIG_KEY_1="credential.https://github.com.helper"
+          export GIT_CONFIG_VALUE_1="${CRED_HELPER}"
+
+          rm -rf "${REPO_DIR}"
+          set +e
+          git ls-remote --exit-code --heads "${REMOTE_URL}" "refs/heads/${TARGET_BRANCH}" >/dev/null
+          LS_RC=$?
+          set -e
+
+          if [[ "${LS_RC}" -eq 0 ]]; then
+            git clone --depth 1 --single-branch --branch "${TARGET_BRANCH}" -- "${REMOTE_URL}" "${REPO_DIR}"
+
+            EXISTING_VERSIONS=()
+            if [[ -f "${REPO_DIR}/VERSION" ]]; then
+              ver_from_file="$(tr -d '[:space:]' < "${REPO_DIR}/VERSION")"
+              [[ -n "${ver_from_file}" ]] && EXISTING_VERSIONS+=("${ver_from_file}")
+            fi
+            if [[ -f "${REPO_DIR}/Packages" ]]; then
+              while IFS= read -r ver_from_pkg; do
+                [[ -n "${ver_from_pkg}" ]] && EXISTING_VERSIONS+=("${ver_from_pkg}")
+              done < <(awk '$1 == "Version:" { print $2 }' "${REPO_DIR}/Packages")
+            fi
+
+            for existing_ver in "${EXISTING_VERSIONS[@]}"; do
+              if dpkg --compare-versions "${CANDIDATE_VERSION}" lt "${existing_ver}"; then
+                echo "Refusing to publish ${CANDIDATE_VERSION}: older than existing version ${existing_ver}" >&2
+                exit 1
+              fi
+            done
+
+            (
+              cd "${REPO_DIR}"
+              git ls-files -z | xargs -0 -r git rm -q --
+            )
+          elif [[ "${LS_RC}" -eq 2 ]]; then
+            mkdir -p "${REPO_DIR}"
+            git -C "${REPO_DIR}" init -b "${TARGET_BRANCH}"
+            git -C "${REPO_DIR}" remote add origin "${REMOTE_URL}"
+          else
+            echo "git ls-remote failed with exit code ${LS_RC}" >&2
+            exit "${LS_RC}"
+          fi
+
+          cp -a "${FEED_DIR}/." "${REPO_DIR}/"
+
+          git -C "${REPO_DIR}" add -A
+          if git -C "${REPO_DIR}" diff --cached --quiet; then
+            echo "apt-staging branch already matches candidate feed; no-op."
+            exit 0
+          fi
+
+          CURRENT_BRANCH="$(git -C "${REPO_DIR}" branch --show-current)"
+          if [[ "${CURRENT_BRANCH}" != "${TARGET_BRANCH}" ]]; then
+            echo "Refusing to push unexpected branch: ${CURRENT_BRANCH}" >&2
+            exit 1
+          fi
+
+          git -C "${REPO_DIR}" \
+            -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Publish Rocky APT staging feed ${RELEASE_TAG}"
+
+          git -C "${REPO_DIR}" push origin "HEAD:refs/heads/${TARGET_BRANCH}"
