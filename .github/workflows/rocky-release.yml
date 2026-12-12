@@ -1,0 +1,233 @@
+name: Rocky Release
+
+on:
+  push:
+    branches:
+      - rocky-ui
+    tags:
+      - 'rocky-v*'
+  pull_request:
+    branches:
+      - rocky-ui
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and Verify ARM64 Deb
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag and resolve package version
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME:-}"
+            if [[ ! "$tag" =~ ^rocky-v([0-9]+\.[0-9]+\.[0-9]+)\+rocky[1-9][0-9]*$ ]]; then
+              echo "::error::Tag '$tag' does not match required pattern rocky-v[0-9]+.[0-9]+.[0-9]+rocky[1-9][0-9]*"
+              exit 1
+            fi
+
+            tag_base="${BASH_REMATCH[1]}"
+            deb_version="${tag#rocky-v}"
+
+            if ! git rev-parse --verify --quiet refs/remotes/origin/rocky-ui >/dev/null; then
+              echo "::error::Required ref refs/remotes/origin/rocky-ui not found"
+              exit 1
+            fi
+
+            if ! git merge-base --is-ancestor HEAD refs/remotes/origin/rocky-ui; then
+              echo "::error::Tag '$tag' (HEAD) is not an ancestor of refs/remotes/origin/rocky-ui"
+              exit 1
+            fi
+
+            cmake_version="$(python3 -c '
+          import re, sys
+          with open("CMakeLists.txt", encoding="utf-8") as fh:
+              text = fh.read()
+          text = re.sub(r"#[^\n]*", "", text)
+          match = re.search(r"(?is)\bproject\s*\([^)]*\bVERSION\s+\"?([0-9]+\.[0-9]+\.[0-9]+)\"?", text)
+          if not match:
+              sys.exit("Could not determine CMake project version from CMakeLists.txt")
+          print(match.group(1))
+          ')"
+
+            if [[ "$tag_base" != "$cmake_version" ]]; then
+              echo "::error::Tag base version '$tag_base' does not match CMake project version '$cmake_version'"
+              exit 1
+            fi
+
+            echo "CZ_DEB_VERSION=$deb_version" >> "$GITHUB_ENV"
+            echo "Validated tag '$tag'; set CZ_DEB_VERSION=$deb_version"
+          else
+            echo "Non-tag build (${GITHUB_REF_TYPE:-unknown}: ${GITHUB_REF_NAME:-unknown}); using default untagged package version"
+          fi
+
+      - name: Apply Rocky SDK
+        run: |
+          set -euo pipefail
+          bash tools/apply-rocky-sdk.sh
+
+      - name: Build ARM64 Debian package
+        run: |
+          set -euo pipefail
+          if [[ -n "${CZ_DEB_VERSION:-}" ]]; then
+            CZ_DEB_VERSION="$CZ_DEB_VERSION" bash tools/build-arm64.sh
+          else
+            bash tools/build-arm64.sh
+          fi
+
+      - name: Verify package metadata, QEMU execution, and checksums
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          debs=(out/hermes-gadget_*_arm64.deb)
+          if (( ${#debs[@]} != 1 )); then
+            echo "::error::Expected exactly 1 out/hermes-gadget_*_arm64.deb, found ${#debs[@]}"
+            exit 1
+          fi
+
+          deb_path="${debs[0]}"
+          deb_name="$(basename "$deb_path")"
+
+          pkg="$(dpkg-deb -f "$deb_path" Package)"
+          arch="$(dpkg-deb -f "$deb_path" Architecture)"
+          ver="$(dpkg-deb -f "$deb_path" Version)"
+
+          echo "Package: $pkg"
+          echo "Architecture: $arch"
+          echo "Version: $ver"
+
+          if [[ "$pkg" != "hermes-gadget" ]]; then
+            echo "::error::Unexpected Package metadata '$pkg'"
+            exit 1
+          fi
+
+          if [[ "$arch" != "arm64" ]]; then
+            echo "::error::Unexpected Architecture metadata '$arch'"
+            exit 1
+          fi
+
+          if [[ -z "$ver" ]]; then
+            echo "::error::Empty Version metadata in $deb_path"
+            exit 1
+          fi
+
+          if [[ -n "${CZ_DEB_VERSION:-}" ]]; then
+            if [[ "$ver" != "$CZ_DEB_VERSION" ]]; then
+              echo "::error::Package Version '$ver' does not match CZ_DEB_VERSION '$CZ_DEB_VERSION'"
+              exit 1
+            fi
+            expected_name="hermes-gadget_${CZ_DEB_VERSION}_arm64.deb"
+            if [[ "$deb_name" != "$expected_name" ]]; then
+              echo "::error::Package filename '$deb_name' does not match expected '$expected_name'"
+              exit 1
+            fi
+          fi
+
+          dpkg-deb --info "$deb_path"
+
+          version_output="$(bash tools/run-arm64.sh --from-deb -- --version)"
+          printf '%s\n' "$version_output"
+          if [[ -z "$version_output" ]]; then
+            echo "::error::Empty output from tools/run-arm64.sh --from-deb -- --version"
+            exit 1
+          fi
+
+          (
+            cd out
+            sha256sum "$deb_name" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat out/SHA256SUMS
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hermes-gadget-arm64-deb
+          path: |
+            out/hermes-gadget_*_arm64.deb
+            out/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/rocky-v') &&
+      github.repository == 'AbeerVaishnav13/hermes-gadget-cardputerzero'
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: hermes-gadget-arm64-deb
+          path: release-assets
+
+      - name: Verify assets and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          tag="${GITHUB_REF_NAME:-}"
+          if [[ ! "$tag" =~ ^rocky-v([0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag '$tag' does not match required release pattern"
+            exit 1
+          fi
+
+          expected_deb="hermes-gadget_${BASH_REMATCH[1]}_arm64.deb"
+
+          cd release-assets
+          actual_files="$(find . -maxdepth 1 -mindepth 1 -printf '%f\n' | sort)"
+          expected_files="$(printf '%s\n%s\n' "$expected_deb" "SHA256SUMS" | sort)"
+
+          if [[ "$actual_files" != "$expected_files" ]]; then
+            echo "::error::Unexpected release assets"
+            echo "Expected:"
+            printf '%s\n' "$expected_files"
+            echo "Actual:"
+            printf '%s\n' "$actual_files"
+            exit 1
+          fi
+
+          if [[ "$(wc -l < SHA256SUMS)" -ne 1 ]]; then
+            echo "::error::SHA256SUMS must contain exactly one entry"
+            exit 1
+          fi
+
+          sha256sum -c SHA256SUMS
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release '$tag' already exists; refusing to overwrite"
+            exit 1
+          fi
+
+          gh release create \
+            --repo "$GITHUB_REPOSITORY" \
+            "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --prerelease \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "$expected_deb" \
+            SHA256SUMS
