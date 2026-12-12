@@ -1,0 +1,33 @@
+Package: hermes-gadget
+Version: 0.1.5+rocky6
+Architecture: arm64
+Maintainer: Jan-Stefan Janetzky <git@gottz.de>
+Installed-Size: 3058
+Depends: libasound2t64 (>= 1.0.16), libc6 (>= 2.38), libgcc-s1 (>= 3.0), libopus0 (>= 1.1), libpulse0 (>= 0.99.1), libssl3t64 (>= 3.0.0), libstdc++6 (>= 14), zlib1g (>= 1:1.2.0)
+Recommends: rpicam-apps-lite
+Conflicts: hermes-gadget-cz
+Replaces: hermes-gadget-cz
+Filename: pool/hermes-gadget_0.1.5+rocky6_arm64.deb
+Size: 752984
+MD5sum: ea621818568b203a30badeceb9899cf2
+SHA1: a97ca88c81edc4a2233ef1b8624beefc8c7f8dbf
+SHA256: f25815e9d8e78d9e934128a4ea8e4188b5d3e3a520daf7356cfca1116bd70040
+Section: utils
+Priority: optional
+Description: Voice companion for your own Hermes Agent on the CardputerZero
+ Hold TAB or start typing, ask your own Hermes Agent and hear the answer. Hermes Gadget
+ connects the M5Stack CardputerZero to a Hermes Agent with the Gadget plugin:
+ push-to-talk through the built-in microphone, spoken and written replies,
+ confirmation questions and cards on the 320x170 screen, camera snapshots,
+ and the device's IMU and infrared transmitter as agent tools.
+ .
+ Built on the Hermes Gadget SDK by Adolanium
+ (https://github.com/Adolanium/hermes-gadget-sdk, MIT license): it runs the
+ SDK's device core unchanged. Real conversations need a reachable Hermes
+ Agent with the Gadget plugin; the app is set up on the device: on first
+ start it asks for the Hermes address, tests it and shows a pairing code.
+ .
+ Hermes Gadget is an independent, community-made project. It is not
+ affiliated with, endorsed by, sponsored by or supported by Nous Research.
+ "Hermes" and "Hermes Agent" are used only to describe compatibility.
+

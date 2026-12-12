@@ -1,0 +1,33 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Architectures: arm64
+Date: Sat, 12 Dec 2026 23:12:59 +0000
+Label: Rocky CPZ Staging
+Origin: Rocky CPZ Staging
+MD5Sum:
+ b3afc2750870ec600c8b8d8149eef4b2             1671 Packages
+ dd20de8096735764522cefc8664531e7              974 Packages.gz
+SHA1:
+ e027309c6aa53cec4b336a2318ffc4ed0c69d36c             1671 Packages
+ a8c3903b2eae44c9e8f3aa4a65e3abb3aac6223d              974 Packages.gz
+SHA256:
+ 7ca2a44709d378aaf810be44f8b54bd82d6bd6b8bb920d14a88ebca6a53abd2a             1671 Packages
+ 9bc0063bb2d801dc0ad848000f1c03144cbeba936a19f719eb0db68cb4b0ff83              974 Packages.gz
+SHA512:
+ 386422f8c283636985c511857e0534474820af45e4a167814904691f1006918cca7bd361431dface0c3f87f4cdf3b8b4095547c3111fa29bc1cb7ccdca735af4             1671 Packages
+ c7f515f651abdf29d0e8fe55f13b4ed3d4c055b957fbaa7582b92752792d9e4415ca5f17c1e1721466795208975cb3e51d9a0014b70f5d3b971eb0bf3445bec1              974 Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQGzBAEBCAAdFiEEtjpjPhvwHzQresky4XmoXetMOkQFAmsd1PsACgkQ4XmoXetM
+OkTDvAwAh1oI1okhTSlhKcyDvb8bMHOwLrthJVKsx1+qaYcTT/EC67D8vTx3D6KX
+EDKmOhu0aqJo5r717Y3kb6oAlTCKXRPO5Ra/bSm0YSzUgF2Z6Z30YkerIiddlzDL
+McDe6XDiEncbFDoehUElENUi9WPIjz6qAjvIKrW7HmDZxal0WdNhXDrjQYO7Y4+D
+9Q0VAwo6yG5WwzgbQTdVUrJYs3IvLvlidyVVvIA+vvW535lCpvrlyacStBolp62I
+Puj8njXMlWp0UWrQh9kex5NHx+HsozI4YCQ69B9aJmtYl1wI5KE1r7NxcZd8d8+T
+FV5GIpiSmQB0NId6cnfMwLOCfY8qbprQjeGDgmHaFjYK2uDQWOc47fYVoFK39LeG
+OUziW1CImBikzEmFVHL1H/xSL2BMJpBAXRpYM1O0YsH14SB6GxPG6vz+ywSPE1kU
+OGT583e4/s5NN11/zMITz30XhfBvbJDbwDW6puMS4unPX5RCaHtp+OYGSn21GoIa
+2rygoq0m
+=q3Sj
+-----END PGP SIGNATURE-----
