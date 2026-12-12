@@ -146,8 +146,9 @@ void KeyRouter::press(uint16_t code, bool repeat) {
     if (repeat) return;
   }
 
-  // TALK: TAB always, Space whenever no message is open. on_button wakes the screen itself.
-  if (code == KEY_TAB || (code == KEY_SPACE && !composing)) {
+  // TALK: Space whenever no message is open, plus TAB for a spoken photo question while composing.
+  // on_button wakes the screen itself.
+  if ((code == KEY_SPACE && !composing) || (code == KEY_TAB && composing && photo_ask_)) {
     if (repeat) return;
     if (ov_.help_open()) ov_.close();
     if (composing && photo_ask_ && (!hooks_.has_mic || hooks_.has_mic()) && code == KEY_TAB) {
@@ -278,7 +279,7 @@ void KeyRouter::press(uint16_t code, bool repeat) {
     case KEY_F10: app_.on_power_key(); return;
     case KEY_F12:
       // The profile grid, as the settings' "Hermes profile" row opens it on this board: the
-      // arrows move its highlight, Enter or TAB picks, ESC (or F12 again) closes it.
+      // arrows move its highlight, Enter or Space picks, ESC (or F12 again) closes it.
       if (app_.profile_picker_open()) pulse(hg::Button::Cancel);
       else app_.open_profile_picker();
       return;
@@ -390,7 +391,7 @@ void KeyRouter::menu_return(MenuChild child) {
 }
 
 // Whether TALK selects or answers on what is on screen instead of recording: the settings,
-// the profile grid, a question or a choice, the camera (it takes a photo). There TAB works
+// the profile grid, a question or a choice, the camera (it takes a photo). There Space works
 // without a microphone too.
 bool KeyRouter::talk_selects() const {
   if (app_.settings_open() || app_.profile_picker_open() || app_.camera_open()) return true;
@@ -450,7 +451,7 @@ void KeyRouter::back() {
     if (app_.screen() == hg::Screen::Ready && !had_toast) pulse(hg::Button::Cancel);
     return;
   }
-  // With TAB held, the core ends the recording on CANCEL's press; its release then acts as on
+  // With Space held, the core ends the recording on CANCEL's press; its release then acts as on
   // the home screen and opens the sessions. That is not back: close them again.
   const bool held_recording = talk_key_ && app_.screen() == hg::Screen::Listening;
   pulse(hg::Button::Cancel);

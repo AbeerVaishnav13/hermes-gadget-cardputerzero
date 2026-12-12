@@ -120,12 +120,12 @@ async def main() -> int:
         await run.wait_screen("ready", timeout=15)
         await asyncio.sleep(1.0)
         await printscreen("screenshot-1")                       # ready
-        # Voice: hold TAB, take the listening picture while it is held.
-        hold = asyncio.create_task(asyncio.to_thread(t.inject, "TAB:7000"))
+        # Voice: hold Space, take the listening picture while it is held.
+        hold = asyncio.create_task(asyncio.to_thread(t.inject, "SPACE:7000"))
         await run.wait_screen("listening", timeout=5)
         await asyncio.sleep(0.5)
         await printscreen("screenshot-2")                       # listening
-        assert run.screen() == "listening", "the TAB hold ended before the listening picture"
+        assert run.screen() == "listening", "the Space hold ended before the listening picture"
         await hold
         await run.wait_screen("thinking", timeout=10)
         await asyncio.sleep(0.3)

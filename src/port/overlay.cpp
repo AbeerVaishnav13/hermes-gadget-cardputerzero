@@ -11,7 +11,7 @@ namespace cz {
 namespace {
 
 // The core's palette (firmware/core/src/ui.cpp), so the overlay reads as part of the device.
-constexpr uint16_t kBg = hg::rgb565(10, 14, 20);
+constexpr uint16_t kBg = 0;
 constexpr uint16_t kBar = hg::rgb565(24, 31, 42);
 constexpr uint16_t kText = hg::rgb565(232, 238, 242);
 constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
@@ -181,7 +181,7 @@ void Overlay::close() {
 void Overlay::paint_compose(hg::Canvas& c) {
   const int W = c.width(), H = c.height();
   c.fill_rect(0, 0, W, H, kBg);
-  c.fill_rect(0, 0, W, kHeaderH, kBar);
+  c.fill_rect(0, 0, W, kHeaderH, kBg);
   c.text(kPad, 3, title_, 1, kText);
   const std::string count = std::to_string(draft_.size()) + "/" + std::to_string(kMaxChars);
   c.text(W - kPad - hg::Canvas::text_width(count, 1), 3, count, 1, kDim);
@@ -234,7 +234,7 @@ void Overlay::help_scroll(int delta) {
 void Overlay::paint_help(hg::Canvas& c) {
   const int W = c.width(), H = c.height();
   c.fill_rect(0, 0, W, H, kBg);
-  c.fill_rect(0, 0, W, kHeaderH, kBar);
+  c.fill_rect(0, 0, W, kHeaderH, kBg);
   c.text(kPad, 3, tr(Str::KeysTitle), 1, kText);
   const char* back = tr(Str::KeysBack);
   c.text(W - kPad - hg::Canvas::text_width(back, 1), 3, back, 1, kDim);
@@ -328,7 +328,7 @@ void Overlay::paint_corner(hg::Canvas& c) {
   // and the core's own hint centred in what is left (it is centred on the full width
   // otherwise, and would run under the hint).
   const int W = c.width(), x = W - kPad - hg::Canvas::text_width(corner_, 1), room = x - 2 * kPad - 1;
-  c.fill_rect(0, y0, W, y1 - y0, kBar);
+  c.fill_rect(0, y0, W, y1 - y0, kBg);
   c.text(x, y0 + 1, corner_, 1, kAccent);
   c.fill_rect(x - kPad, y0 + 2, 1, y1 - y0 - 4, kFaint);
   if (!bar_text_) return;

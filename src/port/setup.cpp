@@ -13,7 +13,7 @@
 namespace cz {
 namespace {
 
-constexpr uint16_t kBg = hg::rgb565(10, 14, 20);
+constexpr uint16_t kBg = 0;
 constexpr uint16_t kBar = hg::rgb565(24, 31, 42);
 constexpr uint16_t kText = hg::rgb565(232, 238, 242);
 constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
@@ -290,7 +290,7 @@ void SetupScreen::paint(hg::Canvas& c) const {
   using ui::pick;
   const int W = c.width(), H = c.height();
   c.fill_rect(0, 0, W, H, kBg);
-  c.fill_rect(0, 0, W, 16, kBar);
+  c.fill_rect(0, 0, W, 16, kBg);
   c.text(6, pick(3, 2), tr(first_run_ ? Str::SetupTitleFirst : Str::SetupTitle), 1, kText);
   static constexpr Str kLabels[] = {Str::SetupAddress, Str::SetupName, Str::SetupToken};
   int y = pick(19, 17);
@@ -344,7 +344,7 @@ void SetupScreen::paint(hg::Canvas& c) const {
                    : focus_ <= Token  ? Str::SetupKeysField
                                       : first_run_ ? Str::SetupKeysButtonsFirst : Str::SetupKeysButtons;
   const int bar_h = pick(12, 16);
-  c.fill_rect(0, H - bar_h, W, bar_h, kBar);
+  c.fill_rect(0, H - bar_h, W, bar_h, kBg);
   c.text(6, H - bar_h + 2, tr(hint), 1, kDim);
 }
 
@@ -422,7 +422,7 @@ void AppMenu::paint(hg::Canvas& c) const {
   using ui::pick;  // the narrow build's number and the wide build's (metrics.hpp)
   const int W = c.width(), H = c.height();
   c.fill_rect(0, 0, W, H, kBg);
-  c.fill_rect(0, 0, W, 16, kBar);
+  c.fill_rect(0, 0, W, 16, kBg);
   c.text(6, pick(3, 2), title_, 1, kText);
   int y = pick(20, 19);
   for (size_t i = 0; i < entries_.size(); ++i) {
@@ -446,7 +446,7 @@ void AppMenu::paint(hg::Canvas& c) const {
     c.text(18, box_y + pick(48, 60), tr(Str::MenuYesNo), 1, kAccent);
   }
   const int bar_h = pick(12, 16);
-  c.fill_rect(0, H - bar_h, W, bar_h, kBar);
+  c.fill_rect(0, H - bar_h, W, bar_h, kBg);
   c.text(6, H - bar_h + 2, tr(Str::MenuFooter), 1, kDim);
 }
 

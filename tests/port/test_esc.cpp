@@ -168,15 +168,15 @@ TEST("esc: a question is answered no, a choice cancelled, a turn stopped, a reco
   CHECK(r.sys.last("cancel") != nullptr);
   CHECK(!r.app->in_turn());
   CHECK(r.app->screen() == hg::Screen::Ready);
-  // TAB held: ESC discards the recording; releasing TAB then sends nothing.
-  r.key(KEY_TAB, 1);
+  // Space held: ESC discards the recording; releasing Space then sends nothing.
+  r.key(KEY_SPACE, 1);
   r.advance(600);
   CHECK(r.app->screen() == hg::Screen::Listening);
   const size_t ends = r.sys.count("audio.end");
   r.tap(KEY_ESC);
   CHECK(r.app->screen() != hg::Screen::Listening);
   CHECK(!r.mic.on);
-  r.key(KEY_TAB, 0);
+  r.key(KEY_SPACE, 0);
   r.advance(50);
   CHECK_EQ(r.sys.count("audio.end"), ends);
   CHECK(r.app->screen() == hg::Screen::Ready);
@@ -247,7 +247,7 @@ TEST("esc: in the settings ESC is the core's back key, and their hint says so") 
   r.online();
   r.tap(KEY_F2);  // the rig has no app menu: F2 opens the core's settings
   CHECK(r.app->settings_open());
-  CHECK_EQ(r.app->model().hint, std::string("TAB: change | ESC: back"));
+  CHECK_EQ(r.app->model().hint, std::string(cz::device_profile().talk_label) + ": change | ESC: back");
   CHECK(settings_to(r, Msg::InputCheck));
   const int row = r.app->model().settings_sel;
   r.tap(KEY_ENTER);

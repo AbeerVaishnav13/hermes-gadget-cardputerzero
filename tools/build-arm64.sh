@@ -10,6 +10,7 @@
 #   tools/build-arm64.sh --clean         remove the build tree first
 #   -j N                                 parallel jobs (default: nproc, at most 8)
 #   extra CMake arguments: CZ_CMAKE_ARGS="-DCZ_WITH_TLS=OFF" tools/build-arm64.sh
+#   Debian package version override: CZ_DEB_VERSION="0.1.0+rocky1" tools/build-arm64.sh
 #
 # The image (packaging/docker/Dockerfile.cross) is built once; apt is the only
 # step that needs the network. The build container has no network, runs as
@@ -29,7 +30,7 @@ while (( $# )); do
     --rebuild-image) export CZ_REBUILD_IMAGE=1 ;;
     --clean) clean=1 ;;
     -j) jobs=${2:?-j needs a number}; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -62,4 +63,5 @@ mounts=(-v "$ROOT:/work:ro" -v "$build:/work/${build#"$ROOT"/}")
 docker run "${cz_docker_run_flags[@]}" --network none "${mounts[@]}" \
   -e CZ_JOBS="$jobs" -e CZ_SDK_REVISION="$sdk_rev" -e SOURCE_DATE_EPOCH="$epoch" \
   -e CZ_CMAKE_ARGS="${CZ_CMAKE_ARGS:-}" \
+  -e CZ_DEB_VERSION="${CZ_DEB_VERSION:-}" \
   "$CZ_IMAGE" bash /work/packaging/container-build.sh "$mode"

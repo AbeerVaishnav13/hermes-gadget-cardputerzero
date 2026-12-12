@@ -572,11 +572,20 @@ async def scenario(run: Run, args) -> None:
         s = run.session()
         before = len(b.utterances)
         await asyncio.to_thread(run.t.ctl, "key TAB press")
+        try:
+            await asyncio.sleep(0.3)
+            screen = await asyncio.to_thread(run.screen)
+            assert screen == "ready", f"TAB should not start recording (screen {screen!r})"
+        finally:
+            await asyncio.to_thread(run.t.ctl, "key TAB release")
+        await asyncio.to_thread(run.t.ctl, "key SPACE press")
         await run.wait_screen("listening")
         await asyncio.sleep(0.6)
-        await run.shot("listening")
-        await asyncio.sleep(1.2)
-        await asyncio.to_thread(run.t.ctl, "key TAB release")
+        listening_shot = await run.shot("listening")
+        await asyncio.sleep(0.55)
+        listening_loud_shot = await run.shot("listening-loud")
+        await asyncio.sleep(0.65)
+        await asyncio.to_thread(run.t.ctl, "key SPACE release")
         await run.wait_screen("thinking", "responding", timeout=5)
         await run.shot("thinking")
         await run.until(lambda: len(b.utterances) > before, what="the utterance at the hub")
@@ -584,8 +593,33 @@ async def scenario(run: Run, args) -> None:
         await asyncio.sleep(0.6)
         await run.shot("speaking")
         await run.wait_screen("ready", timeout=20)
+        voice_detail = ""
+        if not is_device:
+            from PIL import Image
+
+            def pixels(im):
+                return im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+
+            with Image.open(listening_shot) as img:
+                rgb = img.convert("RGB")
+                gray = sum(1 for p in pixels(rgb.crop((30, 30, 106, 111)))
+                           if max(p) - min(p) <= 6 and 40 <= p[0] <= 200)
+                quiet_green = sum(1 for p in pixels(rgb.crop((10, 18, 310, 116)))
+                                  if p[1] > p[0] + 20 and p[1] > p[2] + 10)
+            with Image.open(listening_loud_shot) as img:
+                loud_green = sum(1 for p in pixels(img.convert("RGB").crop((10, 18, 310, 116)))
+                                 if p[1] > p[0] + 20 and p[1] > p[2] + 10)
+            assert gray > 20, (
+                f"missing sine surface on listening screenshot "
+                f"({gray} gray pixels; green quiet={quiet_green}, loud={loud_green})"
+            )
+            assert loud_green - quiet_green > 25, (
+                f"listening waveform did not grow on loud input "
+                f"(green quiet={quiet_green}, loud={loud_green})"
+            )
+            voice_detail = f", green quiet={quiet_green} loud={loud_green}"
         fmt = s.speaker_formats
-        return f"utterance {b.utterances[-1]:.2f} s, speaker formats {fmt}"
+        return f"utterance {b.utterances[-1]:.2f} s, speaker formats {fmt}{voice_detail}"
 
     async def dashboard():
         s = run.session()
@@ -672,10 +706,10 @@ async def scenario(run: Run, args) -> None:
         shot = await run.shot("profile-ops-face")
         blue = avatar_blue(shot)
         assert blue > 300, f"the profile's colour face is not on screen ({blue} avatar-blue pixels)"
-        await run.key("F12")  # the grid again, at "ops"; UP to the default, TAB picks
+        await run.key("F12")  # the grid again, at "ops"; UP to the default, SPACE picks
         await run.wait_screen("profiles")
         await run.key("UP")
-        await run.key("TAB")
+        await run.key("SPACE")
         await run.until(lambda: run.status().get("profile") == "default", what="back to default")
         return (f"face px {s.face_px}, frames {s.face_frames}, thumbs {s.thumb_px} px; {thumb_blue} avatar-blue "
                 f"pixels in the grid, {blue} on the face")
@@ -761,7 +795,7 @@ async def scenario(run: Run, args) -> None:
         return dev.ssh(f"cat {path}")
 
     async def acoustic_mic():
-        """A 1 kHz tone from the speaker (paplay) reaches the app's microphone while TAB is held."""
+        """A 1 kHz tone from the speaker (paplay) reaches the app's microphone while SPACE is held."""
         if not is_device:
             return "host run: audio through files"
         before = len(b.utterances)
@@ -777,12 +811,12 @@ async def scenario(run: Run, args) -> None:
                                                  f"{dev.dest}:{dev.remote_dir}/../tone-1000.wav"],
                                 check=True, timeout=30)
         if dev.real_keys:
-            await asyncio.to_thread(dev.ssh, f"(python3 {d}/inject-keys.py TAB:2800 &) ; sleep 0.6; "
+            await asyncio.to_thread(dev.ssh, f"(python3 {d}/inject-keys.py SPACE:2800 &) ; sleep 0.6; "
                                              f"paplay {d}/tone-1000.wav; sleep 1.2", 40)
         else:
-            await asyncio.to_thread(dev.ctl, "key TAB press")
+            await asyncio.to_thread(dev.ctl, "key SPACE press")
             await asyncio.to_thread(dev.ssh, f"sleep 0.6; paplay {d}/tone-1000.wav; sleep 0.8", 40)
-            await asyncio.to_thread(dev.ctl, "key TAB release")
+            await asyncio.to_thread(dev.ctl, "key SPACE release")
         await run.until(lambda: len(b.utterances) > before, timeout=20, what="the utterance at the hub")
         wav = b.utterance_wavs[-1]
         (WORK / "device-utterance.wav").write_bytes(wav)
@@ -935,7 +969,7 @@ async def scenario(run: Run, args) -> None:
         ("typed message and streamed reply", typed_message),
         ("cards: plain, list+progress in place, QR", cards), ("notice", notice), ("image", image),
         ("yes/no question", prompt), ("choice", choice), ("device actions as agent tools", actions),
-        ("sensors and events", sensors_events), ("voice: hold TAB, loopback reply", voice),
+        ("sensors and events", sensors_events), ("voice: hold SPACE, loopback reply", voice),
         ("settings and key help", settings_help),
         ("Hermes profiles and a colour face", profiles_and_face), ("interpreter mode", interpreter),
         ("diagnostics", diag), ("camera.capture", camera), ("new session (Ctrl+N)", new_session),
@@ -963,7 +997,7 @@ def make_mic_wav(path: Path, rate: int = 16000):
     for i in range(n):
         t = i / rate
         f = 300 + 400 * t
-        frames += struct.pack("<h", int(9000 * math.sin(2 * math.pi * f * t)))
+        frames += struct.pack("<h", int((500 if t < 0.9 else 24000) * math.sin(2 * math.pi * f * t)))
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)

@@ -29,9 +29,23 @@ case "$mode" in
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
 
-# The package version is the project version (top-level CMakeLists.txt).
-version=$(sed -n -E 's/^project\([^)]*VERSION[[:space:]]+([0-9][0-9A-Za-z.+~-]*).*/\1/p' "$SRC/CMakeLists.txt" | head -n1)
-[[ -n "$version" ]] || { echo "no project VERSION in CMakeLists.txt" >&2; exit 1; }
+# The package version defaults to the upstream project version (top-level CMakeLists.txt),
+# and can be overridden for the .deb only via CZ_DEB_VERSION (e.g. "0.1.0+rocky1").
+upstream_version=$(sed -n -E 's/^project\([^)]*VERSION[[:space:]]+([0-9][0-9A-Za-z.+~-]*).*/\1/p' "$SRC/CMakeLists.txt" | head -n1)
+[[ -n "$upstream_version" ]] || { echo "no project VERSION in CMakeLists.txt" >&2; exit 1; }
+
+version=$upstream_version
+if [[ -n "${CZ_DEB_VERSION:-}" ]]; then
+  version=$CZ_DEB_VERSION
+  if [[ ! "$version" =~ ^[0-9][0-9A-Za-z.+~-]*$ ]]; then
+    echo "invalid CZ_DEB_VERSION (must match ^[0-9][0-9A-Za-z.+~-]*$): $version" >&2
+    exit 1
+  fi
+  if ! dpkg --validate-version -- "$version"; then
+    echo "invalid CZ_DEB_VERSION (dpkg --validate-version failed): $version" >&2
+    exit 1
+  fi
+fi
 
 # A failed build must not leave an older package behind under the same name.
 rm -f "$outdir/${PKG}_${version}_arm64.deb"
@@ -46,7 +60,7 @@ cmake -S "$project" -B "$build" -G Ninja \
 
 if [[ "$mode" == app ]]; then
   cached=$(sed -n 's/^CMAKE_PROJECT_VERSION:[A-Z]*=//p' "$build/CMakeCache.txt")
-  [[ "$cached" == "$version" ]] || { echo "version mismatch: CMakeLists.txt $version, cache $cached" >&2; exit 1; }
+  [[ "$cached" == "$upstream_version" ]] || { echo "version mismatch: CMakeLists.txt $upstream_version, cache $cached" >&2; exit 1; }
 fi
 
 echo "==> build (-j$JOBS)"
@@ -71,7 +85,7 @@ if [[ -n "$unexpected" ]]; then
   exit 1
 fi
 bin=$stage/usr/bin/$PKG
-[[ -x "$bin" ]] || { echo "missing $bin after install" >&2; exit 1; }
+[[ -n "$(find "$bin" -maxdepth 0 -type f -perm -111 -print)" ]] || { echo "missing $bin after install" >&2; exit 1; }
 file "$bin"
 
 echo "==> package files"

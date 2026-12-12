@@ -12,12 +12,12 @@ namespace cz {
 
 inline hg::DeviceProfile device_profile() {
   hg::DeviceProfile p;
-  // The keyboard (DESIGN.md, "Keys"; src/port/keys.cpp): TAB is TALK, ESC is CANCEL, the arrow
+  // The keyboard (DESIGN.md, "Keys"; src/port/keys.cpp): Space is TALK, ESC is CANCEL, the arrow
   // keys are UP and DOWN. Scroll buttons and no touchscreen also give the profile grid, worked
   // with UP, DOWN and TALK, and with colour faces its thumbnails (caps.faces.thumbs).
   p.has_cancel_button = true;
   p.has_scroll_buttons = true;
-  p.talk_label = "TAB";
+  p.talk_label = "Space";
   p.cancel_label = "ESC";
   // A held ESC belongs to the launcher, which ends the app after 3 s: the core starts no new
   // session from a held CANCEL. A new session is Ctrl+N.

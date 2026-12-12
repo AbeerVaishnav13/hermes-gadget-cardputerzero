@@ -54,9 +54,8 @@ namespace cz {
      with a tab continues the one above; the first line is the heading. */ \
   X(KeysTitle,             "Keys") \
   X(KeysBack,              "Esc back") \
-  X(KeysPage,              "Hermes Gadget\n" \
-                           "TAB (hold)\ttalk; release sends\n" \
-                           "Space (hold)\ttalk, when no message is open\n" \
+  X(KeysPage,              "Rocky\n" \
+                           "Space (hold)\ttalk; release sends\n" \
                            "type\twrite a message\n" \
                            "Enter\tsend / select / yes\n" \
                            "Esc\tback: close, cancel, no\n" \
@@ -93,8 +92,8 @@ namespace cz {
   X(MenuYesNo,             "Enter: yes    Esc: no") \
   X(MenuFooter,            "Fn+F/X move  Enter open  Esc back") \
   /* The connection setup */ \
-  X(SetupTitleFirst,       "Set up: connect to your Hermes") \
-  X(SetupTitle,            "Hermes connection") \
+  X(SetupTitleFirst,       "Rocky setup: connect to Hermes") \
+  X(SetupTitle,            "Rocky: Hermes connection") \
   X(SetupAddress,          "Hermes address") \
   X(SetupName,             "Gadget name") \
   X(SetupToken,            "Access token (optional)") \

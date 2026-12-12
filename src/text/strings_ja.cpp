@@ -46,9 +46,8 @@ const StrEntry kStringsJa[] = {
     // The key page
     {Str::KeysTitle, "キー操作"},
     {Str::KeysBack, "Esc: 戻る"},
-    {Str::KeysPage, "Hermes Gadget\n"
-                    "TAB (長押し)\t話す、離すと送信\n"
-                    "Space (長押し)\t話す (入力画面が閉じている時)\n"
+    {Str::KeysPage, "Rocky\n"
+                    "Space (長押し)\t話す、離すと送信\n"
                     "文字キー\tメッセージを書く\n"
                     "Enter\t送信 / 選択 / はい\n"
                     "Esc\t戻る: 閉じる、キャンセル、いいえ\n"
@@ -85,8 +84,8 @@ const StrEntry kStringsJa[] = {
     {Str::MenuYesNo, "Enter: はい    Esc: いいえ"},
     {Str::MenuFooter, "Fn+F/X: 移動  Enter: 開く  Esc: 戻る"},
     // The connection setup
-    {Str::SetupTitleFirst, "セットアップ: Hermes に接続"},
-    {Str::SetupTitle, "Hermes 接続"},
+    {Str::SetupTitleFirst, "Rocky セットアップ: Hermes に接続"},
+    {Str::SetupTitle, "Rocky: Hermes 接続"},
     {Str::SetupAddress, "Hermes のアドレス"},
     {Str::SetupName, "本機の名前"},
     {Str::SetupToken, "アクセストークン (任意)"},

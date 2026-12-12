@@ -40,9 +40,8 @@ const StrEntry kStringsDe[] = {
     // The key page
     {Str::KeysTitle, "Tasten"},
     {Str::KeysBack, "Esc zurück"},
-    {Str::KeysPage, "Hermes Gadget\n"
-                    "TAB (halten)\tsprechen; loslassen sendet\n"
-                    "Space (halten)\tsprechen (ohne offene Nachricht)\n"
+    {Str::KeysPage, "Rocky\n"
+                    "Space (halten)\tsprechen; loslassen sendet\n"
                     "tippen\tNachricht schreiben\n"
                     "Enter\tsenden / auswählen / ja\n"
                     "Esc\tzurück: schließen, abbrechen, nein\n"
@@ -79,8 +78,8 @@ const StrEntry kStringsDe[] = {
     {Str::MenuYesNo, "Enter: ja    Esc: nein"},
     {Str::MenuFooter, "Fn+F/X bewegen  Enter öffnen  Esc zurück"},
     // The connection setup
-    {Str::SetupTitleFirst, "Einrichten: mit deinem Hermes verbinden"},
-    {Str::SetupTitle, "Hermes-Verbindung"},
+    {Str::SetupTitleFirst, "Rocky einrichten: mit Hermes verbinden"},
+    {Str::SetupTitle, "Rocky: Hermes-Verbindung"},
     {Str::SetupAddress, "Hermes-Adresse"},
     {Str::SetupName, "Gerätename"},
     {Str::SetupToken, "Zugangstoken (optional)"},

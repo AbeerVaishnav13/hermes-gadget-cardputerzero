@@ -46,9 +46,8 @@ const StrEntry kStringsZh[] = {
     // The key page
     {Str::KeysTitle, "按键"},
     {Str::KeysBack, "Esc 返回"},
-    {Str::KeysPage, "Hermes Gadget\n"
-                    "TAB（按住）\t说话，松开即发送\n"
-                    "Space（按住）\t说话（未在输入消息时）\n"
+    {Str::KeysPage, "Rocky\n"
+                    "Space（按住）\t说话，松开即发送\n"
                     "打字\t写消息\n"
                     "Enter\t发送 / 选择 / 是\n"
                     "Esc\t返回：关闭、取消、否\n"
@@ -85,8 +84,8 @@ const StrEntry kStringsZh[] = {
     {Str::MenuYesNo, "Enter: 是    Esc: 否"},
     {Str::MenuFooter, "Fn+F/X 移动  Enter 打开  Esc 返回"},
     // The connection setup
-    {Str::SetupTitleFirst, "配置：连接到你的 Hermes"},
-    {Str::SetupTitle, "Hermes 连接"},
+    {Str::SetupTitleFirst, "Rocky 配置：连接到 Hermes"},
+    {Str::SetupTitle, "Rocky: Hermes 连接"},
     {Str::SetupAddress, "Hermes 地址"},
     {Str::SetupName, "设备名称"},
     {Str::SetupToken, "访问令牌（可选）"},

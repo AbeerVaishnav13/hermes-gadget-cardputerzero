@@ -1,7 +1,7 @@
 // The profile grid on the keyboard. The core draws a grid of Hermes profiles on boards with
 // scroll buttons and no touchscreen (SDK #350): UP and DOWN move a highlight, TALK picks it,
 // CANCEL closes it. Here those are the app's keys: F12 or the settings' "Hermes profile" row
-// opens it, the arrow keys (and F/Z/X/C, since nothing can be typed there) move, Enter, TAB or
+// opens it, the arrow keys (and F/Z/X/C, since nothing can be typed there) move, Enter or
 // Space pick, ESC or F12 close. With colour faces the device asks Hermes for the profiles'
 // pictures (caps.faces.thumbs) and draws them in their cells.
 #include <linux/input-event-codes.h>
@@ -101,7 +101,7 @@ TEST("profiles: F12 opens the grid at the current profile; the arrows move, Ente
   CHECK(r.app->profile_picker_open());
   CHECK(r.app->screen() == hg::Screen::Profiles);
   CHECK_EQ(sel(r), 0);  // the profile in use
-  CHECK_EQ(r.app->model().hint, std::string("TAB: choose | ESC: back"));
+  CHECK_EQ(r.app->model().hint, std::string(cz::device_profile().talk_label) + ": choose | ESC: back");
   r.tap(KEY_DOWN);
   CHECK_EQ(sel(r), 1);
   r.tap(KEY_RIGHT);  // Fn+C
@@ -143,18 +143,18 @@ TEST("profiles: nothing can be typed on the grid, so F/Z/X/C move and other lett
   CHECK(r.sys.last("profile.select") == nullptr);
 }
 
-TEST("profiles: TAB and Space pick on the grid and record nothing, also without a microphone") {
+TEST("profiles: Space picks on the grid and records nothing, also without a microphone") {
   czt::Rig r;
-  r.mic_present = false;  // TAB would only say "No microphone" where it records
+  r.mic_present = false;  // Space would only say "No microphone" where it records
   r.online(kProfiles);
   const size_t audio = r.sys.count("audio.start");
   r.tap(KEY_F12);
   r.tap(KEY_DOWN);
-  r.key(KEY_TAB, 1);
+  r.key(KEY_SPACE, 1);
   r.advance(600);  // held: no recording starts on the grid
   CHECK(r.app->screen() != hg::Screen::Listening);
   CHECK(!r.mic.on);
-  r.key(KEY_TAB, 0);
+  r.key(KEY_SPACE, 0);
   r.advance(50);
   CHECK_EQ(selected(r), std::string("ops"));
   CHECK_EQ(r.sys.count("audio.start"), audio);
@@ -168,9 +168,9 @@ TEST("profiles: TAB and Space pick on the grid and record nothing, also without 
   r.tap(KEY_SPACE);
   CHECK(!r.app->profile_picker_open());
   CHECK_EQ(r.sys.count("profile.select"), selects);
-  // Elsewhere TAB still says there is no microphone.
+  // Elsewhere Space still says there is no microphone.
   r.advance(3000);
-  r.tap(KEY_TAB);
+  r.tap(KEY_SPACE);
   CHECK(!r.toasts.empty());
 }
 
@@ -199,7 +199,7 @@ TEST("profiles: the settings' Hermes profile row opens the same grid; its Settin
   CHECK_EQ(sel(r), 0);
   r.tap(KEY_UP);  // from the first profile back round to the Settings cell
   CHECK_EQ(sel(r), 3);
-  r.tap(KEY_TAB);
+  r.tap(KEY_SPACE);
   CHECK(r.app->settings_open());
   CHECK(!r.app->profile_picker_open());
   r.tap(KEY_ESC);

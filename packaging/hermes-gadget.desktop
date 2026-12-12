@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Hermes
+Name=Rocky
 Comment=Talk to your own Hermes Agent
 Exec=/usr/bin/hermes-gadget
 Icon=share/images/hermes-gadget.png

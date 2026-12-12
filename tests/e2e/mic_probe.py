@@ -1,5 +1,5 @@
 """Microphone level probe on a CardputerZero: a spoken sentence (a WAV) is played
-through the device's own speaker while the app records it (TAB held, keys on the
+through the device's own speaker while the app records it (SPACE held, keys on the
 device's keyboard node); the recording the app uploads to the hub is measured
 (speech RMS, peak, clipped samples) and, with --asr, transcribed by a local
 speech recogniser.
@@ -62,7 +62,7 @@ async def main() -> int:
     ap.add_argument("--work", default="build/mic-probe")
     ap.add_argument("--asr", default="", help="python of a venv with faster-whisper, to transcribe")
     ap.add_argument("--direct", default="", help="start this binary over SSH with its own --config and "
-                    "--state-dir under --remote-dir (not through the launcher); TAB through the control socket")
+                    "--state-dir under --remote-dir (not through the launcher); SPACE through the control socket")
     a = ap.parse_args()
     work = Path(a.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -95,12 +95,12 @@ async def main() -> int:
         with wave.open(a.speech) as w:
             seconds = w.getnframes() / w.getframerate()
         hold_ms = int((seconds + 1.6) * 1000)
-        if a.direct:  # TAB through the control socket: nothing reaches the launcher
-            await asyncio.to_thread(t.ctl, "key TAB press")
+        if a.direct:  # SPACE through the control socket: nothing reaches the launcher
+            await asyncio.to_thread(t.ctl, "key SPACE press")
             await asyncio.to_thread(t.ssh, f"sleep 0.8; paplay {a.remote_dir}/speech.wav; sleep 1.0", 60)
-            await asyncio.to_thread(t.ctl, "key TAB release")
+            await asyncio.to_thread(t.ctl, "key SPACE release")
         else:
-            await asyncio.to_thread(t.ssh, f"(python3 {a.remote_dir}/inject-keys.py TAB:{hold_ms} &) ; sleep 0.8; "
+            await asyncio.to_thread(t.ssh, f"(python3 {a.remote_dir}/inject-keys.py SPACE:{hold_ms} &) ; sleep 0.8; "
                                            f"paplay {a.remote_dir}/speech.wav; sleep 1.2", 60)
         await run.until(lambda: brain.utterance_wavs, timeout=20, what="the upload")
         wav = brain.utterance_wavs[-1]

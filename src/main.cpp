@@ -521,7 +521,7 @@ int CZ_ENTRY(int argc, char** argv) {
                  },
                  ""});
     e.push_back({tr(Str::MenuClose), tr(Str::MenuCloseDetail), nullptr, ""});
-    menu.open(std::move(e), "Hermes Gadget " CZ_VERSION);
+    menu.open(std::move(e), "Rocky " CZ_VERSION);
     overlay.open_page([&menu](hg::Canvas& c) { menu.paint(c); });
   };
   back_to_menu = [&] {

@@ -19,8 +19,8 @@ It takes about ten minutes.
 | # | Do | Expect |
 |---|---|---|
 | 1 | Start Hermes Gadget from the launcher | The app fills the screen within about a second; text is sharp and readable at arm's length |
-| 2 | On first start | A pairing code; after `hermes gadget pair` on the host the face and "hold TAB to talk" |
-| 3 | Hold TAB, say a sentence at a normal distance, release | The listening screen while held; Hermes understood you (the transcript is right); the spoken reply is clear at the default volume. If Hermes mishears quiet speech, try `"audio": {"mic_gain": 3}` in the configuration |
+| 2 | On first start | A pairing code; after `hermes gadget pair` on the host the face and "hold Space to talk" |
+| 3 | Hold Space, say a sentence at a normal distance, release | The listening screen while held; Hermes understood you (the transcript is right); the spoken reply is clear at the default volume. If Hermes mishears quiet speech, try `"audio": {"mic_gain": 3}` in the configuration |
 | 4 | Type a message (just start typing), Enter | Keys feel right, Shift and Sym (one tap, double tap, hold) give the characters printed on the keys; the reply streams in |
 | 5 | Fn+S / Fn+D, Fn+A | The device volume steps down/up by 10 % with a notice line, the launcher shows the same value afterwards; mute is silent |
 | 6 | Fn+U / Fn+I | Brightness steps visibly |

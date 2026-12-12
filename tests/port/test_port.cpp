@@ -213,17 +213,26 @@ TEST("keys: a short ESC is CANCEL, a long one is left to the launcher") {
   CHECK(r.app->screen() != hg::Screen::Card);
 }
 
-TEST("keys: holding TAB records, releasing sends; Space does the same with no draft") {
-  for (uint16_t talk : {uint16_t(KEY_TAB), uint16_t(KEY_SPACE)}) {
-    czt::Rig r;
-    r.online();
-    r.key(talk, 1);
-    r.advance(600);
-    CHECK(r.app->screen() == hg::Screen::Listening);
-    r.key(talk, 0);
-    r.advance(50);
-    CHECK(r.app->screen() != hg::Screen::Listening);
-  }
+TEST("keys: holding Space records and releasing sends; Tab does not record") {
+  czt::Rig r;
+  r.online();
+  const size_t audio = r.sys.count("audio.start");
+  r.key(KEY_TAB, 1);
+  r.advance(600);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK(!r.mic.on);
+  r.key(KEY_TAB, 0);
+  r.advance(50);
+  CHECK_EQ(r.sys.count("audio.start"), audio);
+
+  r.key(KEY_SPACE, 1);
+  r.advance(600);
+  CHECK(r.app->screen() == hg::Screen::Listening);
+  CHECK(r.mic.on);
+  r.key(KEY_SPACE, 0);
+  r.advance(50);
+  CHECK(r.app->screen() != hg::Screen::Listening);
+  CHECK(!r.mic.on);
 }
 
 TEST("keys: y and n answer a question, digits pick a choice") {

@@ -1,6 +1,6 @@
 # Hermes Gadget for the M5Stack CardputerZero
 
-Hold TAB, ask your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) and
+Hold Space, ask your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) and
 hear the answer, or just start typing. This app turns the
 [M5Stack CardputerZero](https://docs.m5stack.com/en/CardputerZero) into a Hermes Gadget:
 push-to-talk through the built-in microphone, spoken and written replies, cards, lists
@@ -101,7 +101,7 @@ explained: **Fn+H for hotkeys**.
 
 | Key | Does |
 |---|---|
-| TAB (hold), or Space when no message is open | Talk; release to send |
+| Space (hold) when no message is open | Talk; release to send |
 | Any letter or digit | Start writing a message; Enter sends, Esc closes |
 | ESC (short) | Back: close, leave the settings or the menu, cancel, answer no; on the home screen the sessions, as its hint says |
 | ESC (hold 3 s) | Leave the app (the launcher's gesture) |
