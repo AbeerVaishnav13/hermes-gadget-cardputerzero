@@ -7,7 +7,7 @@ on:
 
 env:
   # Promote only an already-published release. Bump this on rocky-ui after release verification.
-  RELEASE_TAG: rocky-v0.1.5+rocky4
+  RELEASE_TAG: rocky-v0.1.5+rocky6
 
 concurrency:
   group: rocky-apt-staging
@@ -265,7 +265,7 @@ jobs:
             test -f InRelease
             test -f Packages
             sha256sum -c --strict SHA256SUMS
-            gpgv --keyring rocky-cpz-staging.gpg InRelease
+            gpgv --keyring "$PWD/rocky-cpz-staging.gpg" InRelease
             grep -Fxq "Version: ${CANDIDATE_VERSION}" Packages
           )
 
