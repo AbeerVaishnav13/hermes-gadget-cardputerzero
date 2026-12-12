@@ -131,6 +131,9 @@ sed -e "s/@VERSION@/$version/" -e "s/@INSTALLED_SIZE@/$installed_size/" -e "s#@D
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
 chmod 0755 "$bin"
+if [[ "$mode" == app ]]; then
+  chmod 0755 "$stage/usr/lib/$PKG/rocky-apt"
+fi
 # Reproducible archive: every mtime is the source date, not the build time.
 if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
   find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
