@@ -17,6 +17,7 @@
 
 #include "check.hpp"
 #include "file_storage.hpp"
+#include "rocky_apt_process.hpp"
 #include "updater.hpp"
 
 #ifndef CZ_TEST_DIR
@@ -186,4 +187,68 @@ TEST("update: the port's HGIMG1 writer gives the documented bytes and refuses wh
   CHECK(cz::make_hgimg1(std::string("0.3\0x", 5), "cardputer-zero", exe).empty());
   CHECK(cz::make_hgimg1("0.3.\xff", "cardputer-zero", exe).empty());
   CHECK(cz::make_hgimg1("0.3.0", "cardputer-zero", {}).empty());
+}
+
+TEST("update: rocky-apt check classifier maps known failures and never surfaces raw stderr") {
+  auto make_check = [](int exit_code, std::string stderr_data = {}, std::string stdout_data = {},
+                       bool overflow = false) {
+    cz::detail::RockyAptCheckOutput out;
+    out.ok = true;
+    out.overflow = overflow;
+    out.exit_code = exit_code;
+    out.stdout_data = std::move(stdout_data);
+    out.stderr_data = std::move(stderr_data);
+    return out;
+  };
+
+  // Timeout
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(make_check(124)), std::string("check timed out"));
+
+  // Missing helper
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(make_check(127)), std::string("helper not found"));
+
+  // DNS failure
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "rocky-apt: apt-get update failed\nErr:1 https://repo.example ./ InRelease\n"
+                             "  Could not resolve 'repo.example'\n")),
+           std::string("apt update: dns failed"));
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "rocky-apt: apt-get update failed\nTemporary failure resolving 'repo.example'\n")),
+           std::string("apt update: dns failed"));
+
+  // Bad signature
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "rocky-apt: apt-get update failed\nW: GPG error: https://repo.example ./ InRelease: "
+                             "The following signatures were invalid: BADSIG 0123456789ABCDEF\n")),
+           std::string("apt update: signature failed"));
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "rocky-apt: apt-get update failed\nNO_PUBKEY 0123456789ABCDEF\n")),
+           std::string("apt update: signature failed"));
+
+  // Permission errors
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "rocky-apt: apt-get update failed\nE: Could not open file - Permission denied\n")),
+           std::string("apt update: permission denied"));
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(
+               make_check(1, "/etc/apt/sources.list.d/rocky-cpz-staging.list: Permission denied\n")),
+           std::string("source list unreadable"));
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(make_check(1, "open failed: Permission denied\n")),
+           std::string("permission denied"));
+
+  // Invalid / oversized helper output
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(make_check(0, {}, "GARBAGE\n", false)),
+           std::string("invalid helper output"));
+  CHECK_EQ(cz::detail::rocky_apt_classify_check_error(make_check(0, {}, "AVAILABLE 0.2.0+rocky1\n", true)),
+           std::string("output too large"));
+
+  // Generic stderr is never surfaced in the error stage
+  const std::string generic_err = "internal secret-token-xyzzy at /private/path/details\n";
+  const std::string classified_1 = cz::detail::rocky_apt_classify_check_error(make_check(1, generic_err));
+  CHECK_EQ(classified_1, std::string("check exit 1"));
+  CHECK(classified_1.find("secret-token-xyzzy") == std::string::npos);
+  CHECK(classified_1.find("/private/path") == std::string::npos);
+
+  const std::string classified_42 = cz::detail::rocky_apt_classify_check_error(make_check(42, generic_err));
+  CHECK_EQ(classified_42, std::string("check exit 42"));
+  CHECK(classified_42.find("secret-token-xyzzy") == std::string::npos);
 }

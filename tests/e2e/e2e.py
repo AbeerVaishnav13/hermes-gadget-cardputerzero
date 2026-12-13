@@ -166,6 +166,7 @@ class LocalTarget:
 
     def __init__(self, binary: Path, work: Path, server: str, mic_wav: Path, language: str = ""):
         self.binary, self.work = binary, work
+        self.mic_wav = mic_wav
         self.state = work / "state"
         if language:
             # The `language` setting as the core keeps it: the app comes up in it, in the
@@ -621,6 +622,42 @@ async def scenario(run: Run, args) -> None:
         fmt = s.speaker_formats
         return f"utterance {b.utterances[-1]:.2f} s, speaker formats {fmt}{voice_detail}"
 
+    async def voice_silence():
+        if not isinstance(run.t, LocalTarget):
+            return "skipped: requires local file audio backend"
+        if not run.hub.sessions:
+            await pairing()
+        await run.wait_screen("ready", timeout=10)
+        before_utterances = len(b.utterances)
+        before_wavs = len(b.utterance_wavs)
+        orig_mic = run.t.mic_wav.read_bytes()
+        try:
+            make_silence_wav(run.t.mic_wav)
+            await asyncio.to_thread(run.t.ctl, "key SPACE press")
+            try:
+                await run.wait_screen("listening")
+                await asyncio.sleep(0.6)
+                await run.shot("listening-silence")
+                await asyncio.sleep(0.9)
+                held_screen = await asyncio.to_thread(run.screen)
+                assert held_screen == "listening", (
+                    f"expected listening while holding SPACE on silence (screen {held_screen!r})"
+                )
+            finally:
+                await asyncio.to_thread(run.t.ctl, "key SPACE release")
+            await run.wait_screen("ready", timeout=10)
+            await asyncio.sleep(0.8)
+            after_screen = await asyncio.to_thread(run.screen)
+            assert after_screen == "ready", (
+                f"expected ready after releasing SPACE on silence (screen {after_screen!r})"
+            )
+            assert len(b.utterances) == before_utterances and len(b.utterance_wavs) == before_wavs, (
+                f"silence recording finalized {len(b.utterances) - before_utterances} voice submission(s)"
+            )
+        finally:
+            run.t.mic_wav.write_bytes(orig_mic)
+        return "recording observed, returned ready, 0 finalized voice submissions"
+
     async def dashboard():
         s = run.session()
         sample = {
@@ -989,6 +1026,7 @@ async def scenario(run: Run, args) -> None:
         ("cards: plain, list+progress in place, QR", cards), ("notice", notice), ("image", image),
         ("yes/no question", prompt), ("choice", choice), ("device actions as agent tools", actions),
         ("sensors and events", sensors_events), ("voice: hold SPACE, loopback reply", voice),
+        ("voice: hold SPACE, silence dropped", voice_silence),
         ("settings and key help", settings_help), ("Rocky updater unconfigured", rocky_updates_unconfigured),
         ("Hermes profiles and a colour face", profiles_and_face), ("interpreter mode", interpreter),
         ("diagnostics", diag), ("camera.capture", camera), ("new session (Ctrl+N)", new_session),
@@ -1022,6 +1060,16 @@ def make_mic_wav(path: Path, rate: int = 16000):
         w.setsampwidth(2)
         w.setframerate(rate)
         w.writeframes(bytes(frames))
+
+
+def make_silence_wav(path: Path, rate: int = 16000, seconds: float = 3.0):
+    """Deterministic zeroed PCM16 mono silence for held-SPACE silence regression."""
+    n = int(rate * seconds)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * n)
 
 
 def make_face_home(path: Path):

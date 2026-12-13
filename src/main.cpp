@@ -588,7 +588,9 @@ int CZ_ENTRY(int argc, char** argv) {
       }
       case AptState::Error:
       default: {
-        const std::string detail = res.version.empty() ? "could not check or install" : res.version;
+        const std::string detail = !res.error_stage.empty()
+                                       ? res.error_stage
+                                       : (res.version.empty() ? "could not check or install" : res.version);
         e.push_back({"Update failed", detail, [&, res] { show_apt_result(res); }, ""});
         e.push_back({"Try again", "check for updates again", [&] { start_update_check(); }, ""});
         break;
@@ -850,8 +852,11 @@ int CZ_ENTRY(int argc, char** argv) {
                                : res.state == AptState::NotEnrolled ? "not_enrolled"
                                : res.state == AptState::Installed   ? "installed"
                                                                     : "error";
+      const std::string detail = !res.version.empty()       ? " " + res.version
+                                 : !res.error_stage.empty() ? " (" + res.error_stage + ")"
+                                                            : "";
       sys.log_from(res.state == AptState::Error ? hg::LogLevel::Warn : hg::LogLevel::Info, "update",
-                   std::string("apt ") + state_name + (res.version.empty() ? "" : " " + res.version));
+                   std::string("apt ") + state_name + detail);
       if (apt_screen_open && menu.is_open() && overlay.page_open() && !setup.is_open()) {
         show_apt_result(res);
       }

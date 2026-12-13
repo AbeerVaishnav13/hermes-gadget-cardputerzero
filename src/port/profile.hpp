@@ -31,6 +31,7 @@ inline hg::DeviceProfile device_profile() {
   p.faces = true;
   p.colour_face_alloc = std::malloc;
   p.recording_alloc = std::malloc;  // 2 MB at 16 kHz: a lost connection keeps the recording
+  p.drop_silent_recordings = true;
   return p;
 }
 
