@@ -78,7 +78,7 @@ DESTDIR="$stage" cmake --install "$build" --strip
 # directory) may come from install(); anything else, such as a static library
 # or headers, would be rejected by the store's path policy.
 unexpected=$(cd "$stage" && find . -mindepth 1 ! -type d -printf '%P\n' |
-  grep -v -E "^usr/bin/$PKG\$|^usr/(share|lib)/$PKG/" || true)
+  grep -v -E "^usr/bin/$PKG\$|^usr/(share|lib)/$PKG/|^usr/lib/systemd/system/rocky-apt-check(\.socket|@\.service)\$" || true)
 if [[ -n "$unexpected" ]]; then
   echo "install() put files outside the package layout:" >&2
   echo "$unexpected" | sed 's/^/  /' >&2
@@ -133,6 +133,9 @@ find "$stage" -type f -exec chmod 0644 {} +
 chmod 0755 "$bin"
 if [[ "$mode" == app ]]; then
   chmod 0755 "$stage/usr/lib/$PKG/rocky-apt"
+  chmod 0755 "$stage/usr/lib/$PKG/rocky-apt-check-host"
+  test -f "$stage/usr/lib/systemd/system/rocky-apt-check.socket"
+  test -f "$stage/usr/lib/systemd/system/rocky-apt-check@.service"
 fi
 # Reproducible archive: every mtime is the source date, not the build time.
 if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then

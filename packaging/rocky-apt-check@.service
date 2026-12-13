@@ -1,0 +1,31 @@
+[Unit]
+Description=Hermes Gadget Rocky APT Update Check Handler
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/hermes-gadget/rocky-apt-check-host
+StandardInput=null
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+RuntimeMaxSec=30s
+TimeoutStopSec=5s

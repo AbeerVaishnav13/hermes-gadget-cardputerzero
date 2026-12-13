@@ -1,0 +1,88 @@
+#!/bin/bash
+set -euo pipefail
+
+umask 077
+exec </dev/null 2>/dev/null
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export LC_ALL="C"
+export LANG="C"
+export LANGUAGE="C"
+
+readonly HELPER="/usr/lib/hermes-gadget/rocky-apt"
+readonly AVAILABLE_RE='^AVAILABLE ([0-9]+\.[0-9]+\.[0-9]+\+rocky[1-9][0-9]*)$'
+# Match rocky_apt_valid_version() kMaxVersionLen = 48 in src/port/rocky_apt_process.hpp.
+# Max valid wire line: "AVAILABLE " (10) + version (48) + LF (1) = 59 bytes.
+readonly MAX_VERSION_LEN=48
+readonly MAX_LINE_BYTES=59
+readonly MAX_CAPTURE_BYTES=60
+
+OD_BIN="/usr/bin/od"
+[[ -x "$OD_BIN" ]] || OD_BIN="/bin/od"
+readonly OD_BIN
+
+reply() {
+    printf '%s\n' "$1"
+    exit 0
+}
+
+if [[ ! -f "$HELPER" || -L "$HELPER" || ! -x "$HELPER" || ! -x "$OD_BIN" ]]; then
+    reply "CHECK_FAILED"
+fi
+
+hex=""
+rc=0
+if hex="$("$HELPER" check </dev/null 2>/dev/null | "$OD_BIN" -An -tx1 -v -N "$MAX_CAPTURE_BYTES" 2>/dev/null)"; then
+    rc=0
+else
+    rc=$?
+fi
+
+if [[ "$rc" -eq 3 ]]; then
+    reply "NOT_ENROLLED"
+fi
+
+if [[ "$rc" -ne 0 ]]; then
+    reply "CHECK_FAILED"
+fi
+
+bytes=()
+IFS=$' \t\n' read -r -a bytes <<< "${hex//$'\n'/ }" || true
+
+count="${#bytes[@]}"
+if (( count < 1 || count > MAX_LINE_BYTES )); then
+    reply "CHECK_FAILED"
+fi
+
+last_idx=$(( count - 1 ))
+if [[ "${bytes[$last_idx]}" != "0a" ]]; then
+    reply "CHECK_FAILED"
+fi
+
+line=""
+ch=""
+for (( i = 0; i < last_idx; i++ )); do
+    b="${bytes[$i]}"
+    if [[ ! "$b" =~ ^[0-9a-f]{2}$ ]]; then
+        reply "CHECK_FAILED"
+    fi
+    val=$(( 16#$b ))
+    if (( val < 32 || val > 126 )); then
+        reply "CHECK_FAILED"
+    fi
+    printf -v ch '%b' "\\x${b}"
+    line+="$ch"
+done
+
+if [[ "$line" == "CURRENT" ]]; then
+    reply "CURRENT"
+fi
+
+if [[ "$line" =~ $AVAILABLE_RE ]]; then
+    version="${BASH_REMATCH[1]}"
+    if (( ${#version} <= MAX_VERSION_LEN )); then
+        reply "AVAILABLE ${version}"
+    fi
+fi
+
+reply "CHECK_FAILED"

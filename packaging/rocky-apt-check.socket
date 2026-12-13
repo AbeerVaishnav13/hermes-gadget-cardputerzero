@@ -1,0 +1,16 @@
+[Unit]
+Description=Hermes Gadget Rocky APT Update Check Socket
+
+[Socket]
+ListenStream=/run/rocky-apt-check.sock
+Accept=yes
+SocketUser=1000
+SocketMode=0600
+Backlog=4
+MaxConnections=2
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=10
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -141,7 +141,10 @@ jobs:
           extracted="$(mktemp -d "${RUNNER_TEMP}/rocky-deb-check.XXXXXX")"
           dpkg-deb --extract "$deb_path" "$extracted"
           test -x "$extracted/usr/lib/hermes-gadget/rocky-apt"
+          test -x "$extracted/usr/lib/hermes-gadget/rocky-apt-check-host"
           test -f "$extracted/usr/share/hermes-gadget/rocky-apt.sudoers.example"
+          test -f "$extracted/usr/lib/systemd/system/rocky-apt-check.socket"
+          test -f "$extracted/usr/lib/systemd/system/rocky-apt-check@.service"
 
           version_output="$(bash tools/run-arm64.sh --from-deb -- --version)"
           printf '%s\n' "$version_output"

@@ -547,6 +547,10 @@ int CZ_ENTRY(int argc, char** argv) {
 
   start_update_install = [&](const std::string& ver) {
     if (ver.empty()) return;
+    if (cz::detail::rocky_apt_host_root_unmapped()) {
+      show_apt_result(cz::detail::rocky_apt_broker_error("use CPZ terminal to install"));
+      return;
+    }
     if (!apt_future.valid()) {
       apt_installing = true;
       apt_target_version = ver;
@@ -569,8 +573,13 @@ int CZ_ENTRY(int argc, char** argv) {
         const std::string ver = res.version;
         if (!ver.empty()) {
           e.push_back({"Update available", "version " + ver, [&, res] { show_apt_result(res); }, ""});
-          e.push_back({"Install " + ver, "download and install update", [&, ver] { start_update_install(ver); },
-                       "Install Rocky " + ver + "?"});
+          if (res.broker_check_only || cz::detail::rocky_apt_host_root_unmapped()) {
+            e.push_back({"Use CPZ terminal", "install exact signed Rocky version",
+                         [&, res] { show_apt_result(res); }, ""});
+          } else {
+            e.push_back({"Install " + ver, "download and install update", [&, ver] { start_update_install(ver); },
+                         "Install Rocky " + ver + "?"});
+          }
         } else {
           e.push_back({"Update failed", "missing update version", [&, res] { show_apt_result(res); }, ""});
           e.push_back({"Try again", "check for updates again", [&] { start_update_check(); }, ""});
@@ -856,7 +865,7 @@ int CZ_ENTRY(int argc, char** argv) {
                                  : !res.error_stage.empty() ? " (" + res.error_stage + ")"
                                                             : "";
       sys.log_from(res.state == AptState::Error ? hg::LogLevel::Warn : hg::LogLevel::Info, "update",
-                   std::string("apt ") + state_name + detail);
+                   std::string("apt ") + state_name + detail + (res.broker_check_only ? " [check-only]" : ""));
       if (apt_screen_open && menu.is_open() && overlay.page_open() && !setup.is_open()) {
         show_apt_result(res);
       }

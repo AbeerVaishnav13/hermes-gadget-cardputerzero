@@ -252,3 +252,95 @@ TEST("update: rocky-apt check classifier maps known failures and never surfaces 
   CHECK_EQ(classified_42, std::string("check exit 42"));
   CHECK(classified_42.find("secret-token-xyzzy") == std::string::npos);
 }
+
+TEST("update: rocky-apt uid_map parser detects unmapped host root and fails closed on malformed maps") {
+  // Actual CPZ user namespace map: only uid 1000 -> 1000 is mapped (host root unmapped).
+  CHECK(cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("      1000       1000          1\n"));
+  CHECK(cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000 1\n"));
+
+  // Initial user namespace full range: host uid 0 is mapped.
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("         0          0 4294967295\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("0 0 4294967295\n"));
+
+  // Host uid 0 mapped to a nonzero inside uid is still mapped (not unmapped).
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("      1000          0          1\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000 1\n2000 0 1\n"));
+
+  // Malformed uid_map inputs fail closed (do not report host root unmapped).
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("garbage\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000 1 extra\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("-1 1000 1\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000 99999999999999999999999999\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("   \n\t\n"));
+  CHECK(!cz::detail::rocky_apt_parse_uid_map_host_root_unmapped("1000 1000 1\nbad line\n"));
+}
+
+TEST("update: rocky-apt broker reply parser validates canonical replies, rejects malformed/oversize, and marks check-only") {
+  using State = cz::RockyAptResult::State;
+  const std::string expected_err = "host check failed (use CPZ terminal)";
+
+  // Canonical replies
+  {
+    const auto r = cz::detail::rocky_apt_parse_broker_reply("CURRENT\n");
+    CHECK_EQ(r.state, State::Current);
+    CHECK(r.version.empty());
+    CHECK(r.error_stage.empty());
+    CHECK(r.broker_check_only);
+  }
+  {
+    const auto r = cz::detail::rocky_apt_parse_broker_reply("AVAILABLE 0.2.0+rocky1\n");
+    CHECK_EQ(r.state, State::Available);
+    CHECK_EQ(r.version, std::string("0.2.0+rocky1"));
+    CHECK(r.error_stage.empty());
+    CHECK(r.broker_check_only);
+  }
+  {
+    const auto r = cz::detail::rocky_apt_parse_broker_reply("NOT_ENROLLED\n");
+    CHECK_EQ(r.state, State::NotEnrolled);
+    CHECK(r.version.empty());
+    CHECK(r.error_stage.empty());
+    CHECK(r.broker_check_only);
+  }
+  {
+    const auto r = cz::detail::rocky_apt_parse_broker_reply("CHECK_FAILED\n");
+    CHECK_EQ(r.state, State::Error);
+    CHECK(r.version.empty());
+    CHECK_EQ(r.error_stage, expected_err);
+    CHECK(r.broker_check_only);
+  }
+
+  // Malformed replies, trailing double LF, embedded NUL, and oversize payloads
+  const std::vector<std::string> bad_replies = {
+      "",
+      "\n",
+      "CURRENT\n\n",
+      "AVAILABLE 0.2.0+rocky1\n\n",
+      "NOT_ENROLLED\n\n",
+      "CURRENT\r\n",
+      "CURRENT extra\n",
+      "CURRENT\nEXTRA\n",
+      std::string("CURRENT\0\n", 9),
+      "AVAILABLE\n",
+      "AVAILABLE 0.2.0\n",
+      "AVAILABLE 0.2.0+rocky0\n",
+      "AVAILABLE 0.2.0+rocky" + std::string(128, '1') + "\n",
+      std::string(256, 'A') + "\n",
+  };
+  for (const auto& raw : bad_replies) {
+    const auto r = cz::detail::rocky_apt_parse_broker_reply(raw);
+    CHECK_EQ(r.state, State::Error);
+    CHECK(r.version.empty());
+    CHECK_EQ(r.error_stage, expected_err);
+    CHECK(r.broker_check_only);
+  }
+
+  // Raw error details are never surfaced in error_stage and check-only marker remains set
+  const auto leaked = cz::detail::rocky_apt_parse_broker_reply("ERROR secret-token-xyzzy /etc/private\n");
+  CHECK_EQ(leaked.state, State::Error);
+  CHECK(leaked.version.empty());
+  CHECK_EQ(leaked.error_stage, expected_err);
+  CHECK(leaked.error_stage.find("secret-token-xyzzy") == std::string::npos);
+  CHECK(leaked.error_stage.find("/etc/private") == std::string::npos);
+  CHECK(leaked.broker_check_only);
+}

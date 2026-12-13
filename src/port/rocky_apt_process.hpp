@@ -2,12 +2,17 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <poll.h>
 #include <signal.h>
 #include <string>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
@@ -19,6 +24,7 @@ struct RockyAptResult {
     State state = State::Error;
     std::string version;
     std::string error_stage;
+    bool broker_check_only = false;
 };
 
 inline bool rocky_apt_valid_version(std::string version) {
@@ -456,10 +462,344 @@ inline std::string rocky_apt_classify_check_error(const RockyAptCheckOutput& exe
     return "check exit " + std::to_string(exec.exit_code);
 }
 
+inline bool rocky_apt_parse_uid_map_host_root_unmapped(const std::string& uid_map) {
+    if (uid_map.empty()) {
+        return true;
+    }
+
+    std::size_t pos = 0;
+    const std::size_t n = uid_map.size();
+    std::size_t valid_lines = 0;
+
+    auto skip_spaces = [&](std::size_t& i, std::size_t end) {
+        while (i < end && (uid_map[i] == ' ' || uid_map[i] == '\t' || uid_map[i] == '\r')) {
+            ++i;
+        }
+    };
+
+    auto parse_u64 = [&](std::size_t& i, std::size_t end, unsigned long long& out) -> bool {
+        if (i >= end || uid_map[i] < '0' || uid_map[i] > '9') {
+            return false;
+        }
+        unsigned long long val = 0;
+        constexpr unsigned long long kMax = (std::numeric_limits<unsigned long long>::max)();
+        while (i < end && uid_map[i] >= '0' && uid_map[i] <= '9') {
+            const unsigned long long digit = static_cast<unsigned long long>(uid_map[i] - '0');
+            if (val > (kMax - digit) / 10ULL) {
+                return false;
+            }
+            val = val * 10ULL + digit;
+            ++i;
+        }
+        out = val;
+        return true;
+    };
+
+    while (pos < n) {
+        std::size_t line_end = uid_map.find('\n', pos);
+        if (line_end == std::string::npos) {
+            line_end = n;
+        }
+
+        std::size_t i = pos;
+        skip_spaces(i, line_end);
+        if (i < line_end) {
+            unsigned long long inside = 0;
+            unsigned long long outside = 0;
+            unsigned long long length = 0;
+            if (!parse_u64(i, line_end, inside)) {
+                return false;
+            }
+            if (i >= line_end || (uid_map[i] != ' ' && uid_map[i] != '\t')) {
+                return false;
+            }
+            skip_spaces(i, line_end);
+            if (!parse_u64(i, line_end, outside)) {
+                return false;
+            }
+            if (i >= line_end || (uid_map[i] != ' ' && uid_map[i] != '\t')) {
+                return false;
+            }
+            skip_spaces(i, line_end);
+            if (!parse_u64(i, line_end, length)) {
+                return false;
+            }
+            skip_spaces(i, line_end);
+            if (i != line_end) {
+                return false;
+            }
+            ++valid_lines;
+            if (outside == 0ULL && length > 0ULL) {
+                return false;
+            }
+        }
+
+        pos = (line_end < n) ? (line_end + 1) : n;
+    }
+
+    return valid_lines > 0;
+}
+
+inline bool rocky_apt_host_root_unmapped() {
+    const int fd = ::open("/proc/self/uid_map", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+
+    constexpr std::size_t kMaxUidMapBytes = 32768;
+    std::string content;
+    char buf[512];
+    bool ok = true;
+
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0) {
+            const std::size_t count = static_cast<std::size_t>(n);
+            if (content.size() + count > kMaxUidMapBytes) {
+                ok = false;
+                break;
+            }
+            content.append(buf, count);
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            ok = false;
+            break;
+        }
+    }
+
+    ::close(fd);
+    if (!ok) {
+        return false;
+    }
+    return rocky_apt_parse_uid_map_host_root_unmapped(content);
+}
+
+inline RockyAptResult rocky_apt_broker_error(const char* stage) {
+    return RockyAptResult{RockyAptResult::State::Error, {}, stage, true};
+}
+
+inline RockyAptResult rocky_apt_parse_broker_reply(const std::string& raw) {
+    std::string out = raw;
+    if (!out.empty() && out.back() == '\n') {
+        out.pop_back();
+    }
+
+    if (out == "CURRENT") {
+        return RockyAptResult{RockyAptResult::State::Current, {}, {}, true};
+    }
+
+    if (out == "NOT_ENROLLED") {
+        return RockyAptResult{RockyAptResult::State::NotEnrolled, {}, {}, true};
+    }
+
+    if (out == "CHECK_FAILED") {
+        return rocky_apt_broker_error("host check failed (use CPZ terminal)");
+    }
+
+    constexpr char kAvailablePrefix[] = "AVAILABLE ";
+    constexpr std::size_t kAvailablePrefixLen = sizeof(kAvailablePrefix) - 1;
+    if (out.size() > kAvailablePrefixLen &&
+        out.compare(0, kAvailablePrefixLen, kAvailablePrefix) == 0) {
+        std::string available_version = out.substr(kAvailablePrefixLen);
+        if (rocky_apt_valid_version(available_version)) {
+            return RockyAptResult{
+                RockyAptResult::State::Available,
+                std::move(available_version),
+                {},
+                true,
+            };
+        }
+    }
+
+    return rocky_apt_broker_error("host check failed (use CPZ terminal)");
+}
+
+inline RockyAptResult rocky_apt_broker_check_path(const char* socket_path,
+                                                  int connect_timeout_ms = 5000,
+                                                  int total_timeout_ms = 95000) {
+    constexpr std::size_t kMaxReplyBytes = 128;
+
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (socket_path == nullptr) {
+        return rocky_apt_broker_error("host check unavailable (use CPZ terminal)");
+    }
+    const std::size_t path_len = std::strlen(socket_path);
+    if (path_len == 0 || path_len >= sizeof(addr.sun_path)) {
+        return rocky_apt_broker_error("host check unavailable (use CPZ terminal)");
+    }
+    std::memcpy(addr.sun_path, socket_path, path_len + 1);
+
+    if (connect_timeout_ms < 0) {
+        connect_timeout_ms = 0;
+    }
+    if (total_timeout_ms < 0) {
+        total_timeout_ms = 0;
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto total_deadline = start + std::chrono::milliseconds(total_timeout_ms);
+    const auto connect_deadline =
+        (std::min)(start + std::chrono::milliseconds(connect_timeout_ms), total_deadline);
+
+    auto remaining_ms = [](std::chrono::steady_clock::time_point deadline) -> int {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            return 0;
+        }
+        const auto ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        if (ms <= 0) {
+            return 1;
+        }
+        constexpr auto kMaxInt = static_cast<long long>((std::numeric_limits<int>::max)());
+        return static_cast<int>(ms > kMaxInt ? kMaxInt : ms);
+    };
+
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return rocky_apt_broker_error("host check unavailable (use CPZ terminal)");
+    }
+
+    int connect_err = 0;
+    bool connect_timed_out = false;
+    if (::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+        if (errno == EINPROGRESS || errno == EINTR) {
+            for (;;) {
+                const int wait_ms = remaining_ms(connect_deadline);
+                if (wait_ms <= 0) {
+                    connect_timed_out = true;
+                    break;
+                }
+                struct pollfd pfd{};
+                pfd.fd = fd;
+                pfd.events = POLLOUT;
+                const int prc = ::poll(&pfd, 1, wait_ms);
+                if (prc < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    connect_err = errno;
+                    break;
+                }
+                if (prc == 0) {
+                    connect_timed_out = true;
+                    break;
+                }
+                int so_err = 0;
+                socklen_t so_len = sizeof(so_err);
+                if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0) {
+                    connect_err = errno;
+                } else {
+                    connect_err = so_err;
+                }
+                break;
+            }
+        } else {
+            connect_err = errno;
+        }
+    }
+
+    if (connect_timed_out) {
+        ::close(fd);
+        return rocky_apt_broker_error("host check timed out (use CPZ terminal)");
+    }
+    if (connect_err != 0) {
+        ::close(fd);
+        return rocky_apt_broker_error("host check unavailable (use CPZ terminal)");
+    }
+
+    std::string reply;
+    reply.reserve(kMaxReplyBytes);
+    bool got_eof = false;
+    bool timed_out = false;
+    bool overflow = false;
+    bool read_error = false;
+    char buf[128];
+
+    while (!got_eof && !timed_out && !overflow && !read_error) {
+        const int wait_ms = remaining_ms(total_deadline);
+        if (wait_ms <= 0) {
+            timed_out = true;
+            break;
+        }
+
+        struct pollfd pfd{};
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        const int prc = ::poll(&pfd, 1, wait_ms);
+        if (prc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            read_error = true;
+            break;
+        }
+        if (prc == 0) {
+            timed_out = true;
+            break;
+        }
+        if ((pfd.revents & POLLNVAL) || !(pfd.revents & (POLLIN | POLLHUP | POLLERR))) {
+            read_error = true;
+            break;
+        }
+
+        for (;;) {
+            const ssize_t n = ::read(fd, buf, sizeof(buf));
+            if (n > 0) {
+                const std::size_t count = static_cast<std::size_t>(n);
+                if (reply.size() + count > kMaxReplyBytes) {
+                    overflow = true;
+                    break;
+                }
+                reply.append(buf, count);
+            } else if (n == 0) {
+                got_eof = true;
+                break;
+            } else if (errno == EINTR) {
+                if (remaining_ms(total_deadline) <= 0) {
+                    timed_out = true;
+                    break;
+                }
+                continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                read_error = true;
+                break;
+            }
+        }
+    }
+
+    ::close(fd);
+
+    if (timed_out) {
+        return rocky_apt_broker_error("host check timed out (use CPZ terminal)");
+    }
+    if (!got_eof || overflow || read_error) {
+        return rocky_apt_broker_error("host check failed (use CPZ terminal)");
+    }
+
+    return rocky_apt_parse_broker_reply(reply);
+}
+
+inline RockyAptResult rocky_apt_broker_check() {
+    constexpr char kSocketPath[] = "/run/rocky-apt-check.sock";
+    static_assert(sizeof(kSocketPath) <= sizeof(sockaddr_un::sun_path), "socket path too long");
+    return rocky_apt_broker_check_path(kSocketPath, 5000, 95000);
+}
+
 }  // namespace detail
 
 inline RockyAptResult rocky_apt_run(std::string version = {}) {
+    const bool restricted_ns = detail::rocky_apt_host_root_unmapped();
+
     if (version.empty()) {
+        if (restricted_ns) {
+            return detail::rocky_apt_broker_check();
+        }
+
         const detail::RockyAptCheckOutput exec = detail::rocky_apt_exec_check();
         if (!exec.ok) {
             return RockyAptResult{
@@ -508,6 +848,10 @@ inline RockyAptResult rocky_apt_run(std::string version = {}) {
             {},
             detail::rocky_apt_classify_check_error(exec),
         };
+    }
+
+    if (restricted_ns) {
+        return detail::rocky_apt_broker_error("use CPZ terminal to install");
     }
 
     if (!rocky_apt_valid_version(version)) {
